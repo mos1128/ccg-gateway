@@ -88,6 +88,7 @@ Agent 模板是一个声明式 JSON 文件，用来告诉 CCG Gateway：如何�
 
 - 绝对路径直接使用。
 - `~`、`~/`、`~\` 相对当前用户主目录展开。
+- `{data_dir}`、`{data_dir}/`、`{data_dir}\` 展开为当前用户的本地应用数据目录（优先 `XDG_DATA_HOME`；否则 Windows 使用 `%LOCALAPPDATA%`，macOS/Linux 使用 `~/.local/share`）。
 - 其他路径相对最终生效的 `config_dir` 解析。
 - 相对路径允许使用 `..`，因此可以访问 `config_dir` 的上级目录。
 
@@ -456,7 +457,7 @@ Codex 的官方凭证直接替换整个文件：
     {
       "id": "replace-opencode-auth",
       "op": "replace_file",
-      "file": "~/.local/share/opencode/auth.json",
+      "file": "{data_dir}/opencode/auth.json",
       "format": "json",
       "private": true,
       "content_from": { "file_id": "opencode_auth" }
@@ -465,7 +466,7 @@ Codex 的官方凭证直接替换整个文件：
 }
 ```
 
-`protocols` 可以包含多个值。`{target.endpoint}` 可以作为字符串的一部分使用，因此 Anthropic 地址会额外带上 `/v1`。OpenCode V2 的 provider 位于 `providers.<id>.settings`，MCP 位于 `mcp.servers`；模板只支持 V2 结构。OpenCode 的 MCP 元素结构与标准结构不同，所以声明 `adapter: "opencode"`；该 adapter 支持 `json` 和 `jsonc`。`official_login` 直接以私有文件权限托管 `~/.local/share/opencode/auth.json`。
+`protocols` 可以包含多个值。`{target.endpoint}` 可以作为字符串的一部分使用，因此 Anthropic 地址会额外带上 `/v1`。OpenCode V2 的 provider 位于 `providers.<id>.settings`，MCP 位于 `mcp.servers`；模板只支持 V2 结构。OpenCode 的 MCP 元素结构与标准结构不同，所以声明 `adapter: "opencode"`；该 adapter 支持 `json` 和 `jsonc`。`official_login` 使用 `{data_dir}/opencode/auth.json` 以适配 OpenCode V2 在各平台的数据目录，并以私有文件权限托管。
 
 OpenCode V2 的会话存放在 `opencode.db` 的 `session_v2` / `session_message` 表；CCG 只读取 V2 结构，旧版 `session` / `message` / `part` 表需要先由 OpenCode 完成 V1 → V2 迁移。
 

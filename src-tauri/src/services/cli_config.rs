@@ -28,7 +28,14 @@ pub async fn resolve_cli_config_file(db: &SqlitePool, cli_type: &str, file: &str
 
 pub fn resolve_cli_config_file_from_dir(config_dir: &Path, file: &str) -> PathBuf {
     let expanded = PathBuf::from(expand_home_path(file));
-    if expanded.is_absolute() || file == "~" || file.starts_with("~/") || file.starts_with("~\\") {
+    if expanded.is_absolute()
+        || file == "~"
+        || file.starts_with("~/")
+        || file.starts_with("~\\")
+        || file == "{data_dir}"
+        || file.starts_with("{data_dir}/")
+        || file.starts_with("{data_dir}\\")
+    {
         expanded
     } else {
         config_dir.join(expanded)
@@ -67,4 +74,21 @@ pub fn resolve_cli_config_file_targets(
     targets.sort();
     targets.dedup();
     Ok(targets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_data_dir_relative_to_platform_user_data_dir() {
+        let config_dir = Path::new("/tmp/dummy-opencode");
+        let resolved = resolve_cli_config_file_from_dir(config_dir, "{data_dir}/opencode/auth.json");
+        assert_eq!(
+            resolved,
+            crate::config::user_data_dir()
+                .join("opencode")
+                .join("auth.json")
+        );
+    }
 }

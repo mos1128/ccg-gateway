@@ -85,7 +85,7 @@
         {
           "id": "replace-opencode-auth",
           "op": "replace_file",
-          "file": "~/.local/share/opencode/auth.json",
+          "file": "{data_dir}/opencode/auth.json",
           "format": "json",
           "private": true,
           "content_from": { "file_id": "opencode_auth" }

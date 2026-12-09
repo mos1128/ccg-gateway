@@ -282,11 +282,50 @@ pub fn get_default_cli_config_dir(cli_type: &str) -> PathBuf {
         .unwrap_or_else(|| get_data_dir().join("unmanaged-agents").join(cli_type))
 }
 
-/// 展开 ~ 为用户目录
+pub fn user_data_dir() -> PathBuf {
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
+        .and_then(|value| value.into_string().ok())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        return PathBuf::from(xdg);
+    }
+
+    #[cfg(windows)]
+    {
+        dirs::data_local_dir().unwrap_or_else(|| {
+            dirs::home_dir()
+                .unwrap_or_default()
+                .join(".local")
+                .join("share")
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        dirs::home_dir()
+            .unwrap_or_default()
+            .join(".local")
+            .join("share")
+    }
+}
+
+/// 展开 ~ 为用户目录，或展开 {data_dir} 为跨平台用户数据目录
 pub fn expand_home_path(path: &str) -> String {
     if path == "~" || path.starts_with("~/") || path.starts_with("~\\") {
         let mut expanded = dirs::home_dir().unwrap_or_default();
         for component in path[1..].split(['/', '\\']).filter(|part| !part.is_empty()) {
+            expanded.push(component);
+        }
+        expanded.to_string_lossy().to_string()
+    } else if path == "{data_dir}"
+        || path.starts_with("{data_dir}/")
+        || path.starts_with("{data_dir}\\")
+    {
+        let mut expanded = user_data_dir();
+        for component in path["{data_dir}".len()..]
+            .split(['/', '\\'])
+            .filter(|part| !part.is_empty())
+        {
             expanded.push(component);
         }
         expanded.to_string_lossy().to_string()
