@@ -162,7 +162,7 @@
     "official_login": { "enabled": false },
     "model_mapping": { "enabled": true },
     "token_usage": { "enabled": true },
-    "skills": { "enabled": true, "directory": "agent/skills" },
+    "skills": { "enabled": true, "directory": "~/.agents/skills" },
     "mcp": {
       "enabled": true,
       "file": "agent/mcp.json",

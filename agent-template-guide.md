@@ -269,7 +269,7 @@ DeepSeek Harness 的桌面版与 CLI 共用 `$DSH_HOME/.credentials.yaml`（默�
 | `directory` | 非空路径字符串 | Skill 根目录；与 `directories` 二选一。相对路径从 `config_dir` 解析。 |
 | `directories` | 非空路径数组 | 多个 Skill 根目录；与 `directory` 二选一。启用时写入每个目录，停用时从每个目录删除，任一目录存在即视为启用。 |
 
-Codex 使用官方用户级目录 `$HOME/.agents/skills`：
+Codex、OpenCode、Pi、OMP 与 DeepSeek Harness 统一使用用户级公共目录 `~/.agents/skills`：
 
 ```json
 "skills": {
@@ -278,7 +278,7 @@ Codex 使用官方用户级目录 `$HOME/.agents/skills`：
 }
 ```
 
-Codex 仍会读取旧的 `$CODEX_HOME/skills`，但源码已将其标记为 deprecated；CCG 不再双写，避免同一 Skill 在两个路径各出现一次。`directories` 仍可供用户模板同时维护多个目录。
+这些 Agent 均会扫描 `~/.agents/skills`，因此任一侧启用或更新 Skill 后可在所有遵循公共目录的 Agent 中生效。Codex 仍会读取旧的 `$CODEX_HOME/skills`，但源码已将其标记为 deprecated；CCG 不再双写，避免同一 Skill 在两个路径各出现一次。`directories` 仍可供用户模板同时维护多个目录。
 
 ### `mcp`
 
