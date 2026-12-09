@@ -3678,7 +3678,10 @@ fn get_grok_messages(
 // ==================== Pi / OMP (pi_family) 会话适配 ====================
 //
 // 布局：
-//   <config_dir>/agent/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl
+//   Pi:  <config_dir>/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl
+//        (若仍使用旧 config_dir，则回退 <config_dir>/agent/sessions/...)
+//   OMP: <config_dir>/agent/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl
+//        以及 <config_dir>/profiles/<profile>/agent/sessions/...
 //
 // 会话文件首行 header:
 //   {"type":"session","version":3,"id":"...","timestamp":"...","cwd":"..."}
@@ -3696,6 +3699,38 @@ fn pi_family_sessions_root(base_dir: &std::path::Path) -> std::path::PathBuf {
     } else {
         base_dir.join("agent").join("sessions")
     }
+}
+
+fn pi_family_sessions_roots(base_dir: &std::path::Path, adapter: &str) -> Vec<std::path::PathBuf> {
+    if adapter != "omp" {
+        return vec![pi_family_sessions_root(base_dir)];
+    }
+
+    let mut roots = Vec::new();
+    let default_root = base_dir.join("agent").join("sessions");
+    if default_root.is_dir() {
+        roots.push(default_root);
+    }
+
+    let profiles_dir = base_dir.join("profiles");
+    if let Ok(entries) = std::fs::read_dir(&profiles_dir) {
+        let mut profile_roots: Vec<(String, std::path::PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                if !path.is_dir() {
+                    return None;
+                }
+                let name = path.file_name()?.to_str()?.to_string();
+                let sessions_dir = path.join("agent").join("sessions");
+                sessions_dir.is_dir().then_some((name, sessions_dir))
+            })
+            .collect();
+        profile_roots.sort_by(|left, right| left.0.cmp(&right.0));
+        roots.extend(profile_roots.into_iter().map(|(_, path)| path));
+    }
+
+    roots
 }
 
 fn pi_family_file_mtime(path: &std::path::Path) -> f64 {
@@ -3952,12 +3987,16 @@ fn pi_family_read_session_header(
 
 fn get_pi_family_projects(
     base_dir: &std::path::Path,
+    adapter: &str,
     page: i64,
     page_size: i64,
 ) -> Result<PaginatedProjects> {
-    let sessions_root = pi_family_sessions_root(base_dir);
-    let mut projects = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&sessions_root) {
+    use std::collections::HashMap;
+    let mut by_name: HashMap<String, (ProjectInfo, bool)> = HashMap::new();
+    for sessions_root in pi_family_sessions_roots(base_dir, adapter) {
+        let Ok(entries) = std::fs::read_dir(&sessions_root) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             if !path.is_dir() {
@@ -4006,7 +4045,8 @@ fn get_pi_family_projects(
             if session_count == 0 {
                 continue;
             }
-            let full_path = if !cwd_hint.is_empty() {
+            let has_real_cwd = !cwd_hint.is_empty();
+            let full_path = if has_real_cwd {
                 cwd_hint
             } else {
                 pi_family_decode_project_name(&name)
@@ -4017,20 +4057,45 @@ fn get_pi_family_projects(
                 .map(String::from)
                 .filter(|item| !item.is_empty())
                 .unwrap_or_else(|| name.clone());
-            projects.push(ProjectInfo {
-                name,
-                display_name,
-                full_path,
-                session_count,
-                total_size,
-                last_modified,
-            });
+
+            match by_name.get_mut(&name) {
+                Some((existing, existing_has_real_cwd)) => {
+                    existing.session_count += session_count;
+                    existing.total_size += total_size;
+                    if last_modified > existing.last_modified {
+                        existing.last_modified = last_modified;
+                    }
+                    if !*existing_has_real_cwd && has_real_cwd {
+                        existing.full_path = full_path;
+                        existing.display_name = display_name;
+                        *existing_has_real_cwd = true;
+                    }
+                }
+                None => {
+                    by_name.insert(
+                        name.clone(),
+                        (
+                            ProjectInfo {
+                                name,
+                                display_name,
+                                full_path,
+                                session_count,
+                                total_size,
+                                last_modified,
+                            },
+                            has_real_cwd,
+                        ),
+                    );
+                }
+            }
         }
     }
+    let mut projects: Vec<ProjectInfo> = by_name.into_values().map(|(info, _)| info).collect();
     projects.sort_by(|a, b| {
         b.last_modified
             .partial_cmp(&a.last_modified)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.name.cmp(&b.name))
     });
     let total = projects.len() as i64;
     let start = ((page - 1) * page_size) as usize;
@@ -4049,62 +4114,68 @@ fn get_pi_family_projects(
 
 fn get_pi_family_sessions(
     base_dir: &std::path::Path,
+    adapter: &str,
     project_name: &str,
     page: i64,
     page_size: i64,
 ) -> Result<PaginatedSessions> {
-    let project_dir = pi_family_sessions_root(base_dir).join(project_name);
     let mut sessions = Vec::new();
-    if project_dir.exists() {
-        if let Ok(entries) = std::fs::read_dir(&project_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-                if path.extension().and_then(|item| item.to_str()) != Some("jsonl") {
-                    continue;
-                }
-                let file_stem = path
-                    .file_stem()
-                    .and_then(|item| item.to_str())
-                    .unwrap_or("")
-                    .to_string();
-                if file_stem.is_empty() {
-                    continue;
-                }
-                let Some((session_id, _cwd, name, first_message, _count)) =
-                    pi_family_read_session_header(&path)
-                else {
-                    continue;
-                };
-                let size = path.metadata().map(|meta| meta.len() as i64).unwrap_or(0);
-                let mtime = pi_family_file_mtime(&path);
-                let summary = if !name.is_empty() {
-                    name
-                } else {
-                    first_message.clone()
-                };
-                sessions.push(SessionInfo {
-                    session_id: if session_id.is_empty() {
-                        file_stem
-                    } else {
-                        // Prefer filename stem for stable file lookup; header id may be uuid only.
-                        file_stem
-                    },
-                    size,
-                    mtime,
-                    first_message: first_message.chars().take(200).collect(),
-                    git_branch: String::new(),
-                    summary: summary.chars().take(200).collect(),
-                });
+    let mut seen_ids = std::collections::HashSet::new();
+    for sessions_root in pi_family_sessions_roots(base_dir, adapter) {
+        let project_dir = sessions_root.join(project_name);
+        if !project_dir.exists() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&project_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
             }
+            if path.extension().and_then(|item| item.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let file_stem = path
+                .file_stem()
+                .and_then(|item| item.to_str())
+                .unwrap_or("")
+                .to_string();
+            if file_stem.is_empty() {
+                continue;
+            }
+            let Some((_session_id, _cwd, name, first_message, _count)) =
+                pi_family_read_session_header(&path)
+            else {
+                continue;
+            };
+            // Prefer filename stem for stable file lookup; header id may be uuid only.
+            if !seen_ids.insert(file_stem.clone()) {
+                continue;
+            }
+            let size = path.metadata().map(|meta| meta.len() as i64).unwrap_or(0);
+            let mtime = pi_family_file_mtime(&path);
+            let summary = if !name.is_empty() {
+                name
+            } else {
+                first_message.clone()
+            };
+            sessions.push(SessionInfo {
+                session_id: file_stem,
+                size,
+                mtime,
+                first_message: first_message.chars().take(200).collect(),
+                git_branch: String::new(),
+                summary: summary.chars().take(200).collect(),
+            });
         }
     }
     sessions.sort_by(|a, b| {
         b.mtime
             .partial_cmp(&a.mtime)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.session_id.cmp(&b.session_id))
     });
     let total = sessions.len() as i64;
     let start = ((page - 1) * page_size) as usize;
@@ -4123,34 +4194,37 @@ fn get_pi_family_sessions(
 
 fn pi_family_resolve_session_file(
     base_dir: &std::path::Path,
+    adapter: &str,
     project_name: &str,
     session_id: &str,
 ) -> Option<std::path::PathBuf> {
-    let project_dir = pi_family_sessions_root(base_dir).join(project_name);
-    if !project_dir.exists() {
-        return None;
-    }
-    let direct = project_dir.join(format!("{}.jsonl", session_id));
-    if direct.exists() {
-        return Some(direct);
-    }
-    // Allow matching by header uuid when UI only has uuid, or by stem prefix/suffix.
-    if let Ok(entries) = std::fs::read_dir(&project_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|item| item.to_str()) != Some("jsonl") {
-                continue;
-            }
-            let stem = path
-                .file_stem()
-                .and_then(|item| item.to_str())
-                .unwrap_or("");
-            if stem == session_id || stem.ends_with(&format!("_{}", session_id)) {
-                return Some(path);
-            }
-            if let Some((header_id, _, _, _, _)) = pi_family_read_session_header(&path) {
-                if header_id == session_id {
+    for sessions_root in pi_family_sessions_roots(base_dir, adapter) {
+        let project_dir = sessions_root.join(project_name);
+        if !project_dir.exists() {
+            continue;
+        }
+        let direct = project_dir.join(format!("{}.jsonl", session_id));
+        if direct.exists() {
+            return Some(direct);
+        }
+        // Allow matching by header uuid when UI only has uuid, or by stem prefix/suffix.
+        if let Ok(entries) = std::fs::read_dir(&project_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|item| item.to_str()) != Some("jsonl") {
+                    continue;
+                }
+                let stem = path
+                    .file_stem()
+                    .and_then(|item| item.to_str())
+                    .unwrap_or("");
+                if stem == session_id || stem.ends_with(&format!("_{}", session_id)) {
                     return Some(path);
+                }
+                if let Some((header_id, _, _, _, _)) = pi_family_read_session_header(&path) {
+                    if header_id == session_id {
+                        return Some(path);
+                    }
                 }
             }
         }
@@ -4235,10 +4309,11 @@ fn parse_pi_family_session_messages(content: &str) -> Result<Vec<SessionMessage>
 
 fn get_pi_family_messages(
     base_dir: &std::path::Path,
+    adapter: &str,
     project_name: &str,
     session_id: &str,
 ) -> Result<Vec<SessionMessage>> {
-    let path = pi_family_resolve_session_file(base_dir, project_name, session_id)
+    let path = pi_family_resolve_session_file(base_dir, adapter, project_name, session_id)
         .ok_or_else(|| crate::tr!("err.session.file_not_found", session_id))?;
     let content = std::fs::read_to_string(&path)
         .map_err(|error| crate::tr!("err.session.read_failed", path.display(), error))?;
@@ -4247,20 +4322,27 @@ fn get_pi_family_messages(
 
 fn delete_pi_family_session(
     base_dir: &std::path::Path,
+    adapter: &str,
     project_name: &str,
     session_id: &str,
 ) -> Result<()> {
-    let path = pi_family_resolve_session_file(base_dir, project_name, session_id)
+    let path = pi_family_resolve_session_file(base_dir, adapter, project_name, session_id)
         .ok_or_else(|| crate::tr!("err.session.file_not_found", session_id))?;
     std::fs::remove_file(&path).map_err(|error| crate::tr!("err.session.delete_failed", error))?;
     Ok(())
 }
 
-fn delete_pi_family_project(base_dir: &std::path::Path, project_name: &str) -> Result<()> {
-    let project_dir = pi_family_sessions_root(base_dir).join(project_name);
-    if project_dir.exists() {
-        std::fs::remove_dir_all(&project_dir)
-            .map_err(|error| crate::tr!("err.session.delete_project_failed", error))?;
+fn delete_pi_family_project(
+    base_dir: &std::path::Path,
+    adapter: &str,
+    project_name: &str,
+) -> Result<()> {
+    for sessions_root in pi_family_sessions_roots(base_dir, adapter) {
+        let project_dir = sessions_root.join(project_name);
+        if project_dir.exists() {
+            std::fs::remove_dir_all(&project_dir)
+                .map_err(|error| crate::tr!("err.session.delete_project_failed", error))?;
+        }
     }
     Ok(())
 }
@@ -4874,8 +4956,10 @@ pub async fn get_session_projects(
 
     if adapter == "pi" || adapter == "omp" {
         let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
-        return run_session_blocking(move || get_pi_family_projects(&base_dir, page, page_size))
-            .await;
+        return run_session_blocking(move || {
+            get_pi_family_projects(&base_dir, &adapter, page, page_size)
+        })
+        .await;
     }
 
     let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
@@ -5053,7 +5137,7 @@ pub async fn get_project_sessions(
         let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
         let project_name = project_name.clone();
         return run_session_blocking(move || {
-            get_pi_family_sessions(&base_dir, &project_name, page, page_size)
+            get_pi_family_sessions(&base_dir, &adapter, &project_name, page, page_size)
         })
         .await;
     }
@@ -5212,7 +5296,7 @@ pub async fn get_session_messages(
         let project_name = project_name.clone();
         let session_id = session_id.clone();
         return run_session_blocking(move || {
-            get_pi_family_messages(&base_dir, &project_name, &session_id)
+            get_pi_family_messages(&base_dir, &adapter, &project_name, &session_id)
         })
         .await;
     }
@@ -5274,7 +5358,7 @@ pub async fn delete_session(
         let project_name = project_name.clone();
         let session_id = session_id.clone();
         return run_session_blocking(move || {
-            delete_pi_family_session(&base_dir, &project_name, &session_id)
+            delete_pi_family_session(&base_dir, &adapter, &project_name, &session_id)
         })
         .await;
     }
@@ -5390,8 +5474,10 @@ pub async fn delete_project(
 
     if adapter == "pi" || adapter == "omp" {
         let project_name = project_name.clone();
-        return run_session_blocking(move || delete_pi_family_project(&base_dir, &project_name))
-            .await;
+        return run_session_blocking(move || {
+            delete_pi_family_project(&base_dir, &adapter, &project_name)
+        })
+        .await;
     }
 
     // Special handling for kimi-code - 删除该 workDir 下的所有会话目录
@@ -5821,6 +5907,115 @@ mod kimi_session_tests {
         assert_eq!(kimi_first_user_message(&dir), "real prompt");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod pi_family_session_tests {
+    use super::*;
+
+    fn write_sample_session(dir: &std::path::Path, filename: &str, id: &str, cwd: &str, prompt: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        let content = format!(
+            "{}\n{}\n",
+            serde_json::json!({
+                "type": "session",
+                "version": 3,
+                "id": id,
+                "timestamp": "2026-01-01T00:00:00Z",
+                "cwd": cwd
+            }),
+            serde_json::json!({
+                "type": "message",
+                "id": "m1",
+                "parentId": null,
+                "timestamp": "2026-01-01T00:00:01Z",
+                "message": { "role": "user", "content": prompt }
+            })
+        );
+        std::fs::write(dir.join(filename), content).unwrap();
+    }
+
+    #[test]
+    fn omp_aggregates_default_and_named_profile_sessions() {
+        let root = std::env::temp_dir().join(format!("ccg-omp-sessions-{}", uuid::Uuid::new_v4()));
+        let default_proj = root.join("agent").join("sessions").join("--repo--");
+        let work_proj = root
+            .join("profiles")
+            .join("work")
+            .join("agent")
+            .join("sessions")
+            .join("--repo--");
+        let alt_proj = root
+            .join("profiles")
+            .join("alt")
+            .join("agent")
+            .join("sessions")
+            .join("--other--");
+
+        write_sample_session(
+            &default_proj,
+            "2026-01-01_s1.jsonl",
+            "s1",
+            "/repo",
+            "from default",
+        );
+        write_sample_session(
+            &work_proj,
+            "2026-01-02_s2.jsonl",
+            "s2",
+            "/repo",
+            "from work profile",
+        );
+        write_sample_session(
+            &alt_proj,
+            "2026-01-03_s3.jsonl",
+            "s3",
+            "/other",
+            "from alt profile",
+        );
+
+        let projects = get_pi_family_projects(&root, "omp", 1, 20).expect("omp projects");
+        assert_eq!(projects.total, 2);
+        let repo_project = projects
+            .items
+            .iter()
+            .find(|project| project.name == "--repo--")
+            .expect("merged repo project");
+        assert_eq!(repo_project.session_count, 2);
+
+        let repo_sessions =
+            get_pi_family_sessions(&root, "omp", "--repo--", 1, 20).expect("omp sessions");
+        assert_eq!(repo_sessions.total, 2);
+
+        let msgs = get_pi_family_messages(&root, "omp", "--repo--", "2026-01-02_s2")
+            .expect("messages from work profile");
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].content, "from work profile");
+
+        delete_pi_family_project(&root, "omp", "--repo--").expect("delete merged project");
+        assert!(!default_proj.exists());
+        assert!(!work_proj.exists());
+        assert!(alt_proj.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pi_uses_direct_sessions_dir_under_agent_config_dir() {
+        let root = std::env::temp_dir().join(format!("ccg-pi-sessions-{}", uuid::Uuid::new_v4()));
+        let proj = root.join("sessions").join("--app--");
+        write_sample_session(&proj, "2026-01-01_s1.jsonl", "s1", "/app", "pi prompt");
+
+        let projects = get_pi_family_projects(&root, "pi", 1, 20).expect("pi projects");
+        assert_eq!(projects.total, 1);
+        assert_eq!(projects.items[0].name, "--app--");
+
+        let msgs =
+            get_pi_family_messages(&root, "pi", "--app--", "s1").expect("pi messages by uuid");
+        assert_eq!(msgs[0].content, "pi prompt");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
