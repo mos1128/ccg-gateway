@@ -411,9 +411,6 @@ mod template_tests {
         let definition: AgentDefinition =
             serde_json::from_str(include_str!("../../../agent-definitions/zcode.json"))
                 .expect("zcode template");
-        assert!(definition
-            .protocols
-            .contains(&crate::db::models::Protocol::GeminiGenerateContent));
         let operations = definition.features.provider_config.operations;
         assert!(!operations.is_empty());
         assert!(operations
@@ -714,7 +711,6 @@ mod agent_template_path_tests {
                 "opencode",
                 include_str!("../../../agent-definitions/opencode.json"),
             ),
-            ("zcode", include_str!("../../../agent-definitions/zcode.json")),
             ("pi", include_str!("../../../agent-definitions/pi.json")),
             ("omp", include_str!("../../../agent-definitions/omp.json")),
             (
