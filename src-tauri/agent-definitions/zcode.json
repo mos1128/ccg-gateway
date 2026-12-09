@@ -3,8 +3,8 @@
   "id": "zcode",
   "sort_order": 60,
   "name": "ZCode",
-  "remark": "网关会添加 ccg-openai、ccg-anthropic 两个服务商；分别使用 OpenAI Responses、Anthropic Messages 协议，选择对应的模型即可。\n仅支持桌面端；如果开启路由模式未见新增服务商，在 ZCode 模型设置界面刷新即可。",
-  "remark_en": "The gateway adds the ccg-openai and ccg-anthropic providers, using the OpenAI Responses and Anthropic Messages protocols respectively — just pick the corresponding models.\nDesktop only; if the new providers do not appear after enabling routing, refresh the model settings page in ZCode.",
+  "remark": "网关会添加 ccg-openai、ccg-anthropic 两个服务商，分别使用 OpenAI Responses、Anthropic Messages 协议，同时同步写入桌面端 v2/config.json 与 CLI/TUI v2/provider_config.json；如果开启路由模式未见新增服务商，在 ZCode 模型设置界面刷新即可。",
+  "remark_en": "The gateway adds the ccg-openai and ccg-anthropic providers using OpenAI Responses and Anthropic Messages respectively, patching both desktop v2/config.json and CLI/TUI v2/provider_config.json. If new providers do not appear after enabling routing, refresh the model settings page in ZCode.",
   "icon": {
     "view_box": "-80 -99 416 416",
     "paths": [
@@ -28,7 +28,7 @@
   },
   "config_dir": "~/.zcode",
   "user_agent": ["zcode"],
-  "protocols": ["openai_responses", "anthropic_messages", "openai_chat"],
+  "protocols": ["openai_responses", "anthropic_messages", "openai_chat", "gemini_generate_content"],
   "features": {
     "provider_config": {
       "enabled": true,
@@ -111,6 +111,63 @@
           "file": "v2/config.json",
           "format": "json",
           "path": ["provider", "ccg-anthropic", "options", "apiKey"],
+          "value": "{target.token}"
+        },
+        {
+          "id": "set-cli-schema-version",
+          "op": "set",
+          "file": "v2/provider_config.json",
+          "format": "json",
+          "preserve_on_remove": true,
+          "path": ["schemaVersion"],
+          "value": 1
+        },
+        {
+          "id": "set-cli-openai-enabled",
+          "op": "set",
+          "file": "v2/provider_config.json",
+          "format": "json",
+          "path": ["config", "providerConfigRules", "providerRules", "@providerId=ccg-openai", "enabled"],
+          "value": true
+        },
+        {
+          "id": "set-cli-openai-endpoint",
+          "op": "set",
+          "file": "v2/provider_config.json",
+          "format": "json",
+          "path": ["config", "providerConfigRules", "providerRules", "@providerId=ccg-openai", "baseUrl"],
+          "value": "{target.endpoint}/v1"
+        },
+        {
+          "id": "set-cli-openai-token",
+          "op": "set",
+          "file": "v2/provider_config.json",
+          "format": "json",
+          "path": ["config", "providerConfigRules", "providerRules", "@providerId=ccg-openai", "apiKey"],
+          "value": "{target.token}"
+        },
+        {
+          "id": "set-cli-anthropic-enabled",
+          "op": "set",
+          "file": "v2/provider_config.json",
+          "format": "json",
+          "path": ["config", "providerConfigRules", "providerRules", "@providerId=ccg-anthropic", "enabled"],
+          "value": true
+        },
+        {
+          "id": "set-cli-anthropic-endpoint",
+          "op": "set",
+          "file": "v2/provider_config.json",
+          "format": "json",
+          "path": ["config", "providerConfigRules", "providerRules", "@providerId=ccg-anthropic", "baseUrl"],
+          "value": "{target.endpoint}"
+        },
+        {
+          "id": "set-cli-anthropic-token",
+          "op": "set",
+          "file": "v2/provider_config.json",
+          "format": "json",
+          "path": ["config", "providerConfigRules", "providerRules", "@providerId=ccg-anthropic", "apiKey"],
           "value": "{target.token}"
         }
       ]

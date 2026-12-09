@@ -407,15 +407,160 @@ mod template_tests {
     use serde_json::Value;
 
     #[test]
-    fn zcode_template_targets_desktop_only() {
+    fn zcode_template_targets_desktop_and_cli() {
         let definition: AgentDefinition =
             serde_json::from_str(include_str!("../../../agent-definitions/zcode.json"))
                 .expect("zcode template");
-        let operations = definition.features.provider_config.operations;
-        assert!(!operations.is_empty());
-        assert!(operations
+        assert!(definition
+            .protocols
+            .contains(&crate::db::models::Protocol::GeminiGenerateContent));
+
+        let desktop_ops: Vec<_> = definition
+            .features
+            .provider_config
+            .operations
             .iter()
-            .all(|operation| operation.file == "v2/config.json"));
+            .filter(|operation| operation.file == "v2/config.json")
+            .cloned()
+            .collect();
+        let cli_ops: Vec<_> = definition
+            .features
+            .provider_config
+            .operations
+            .iter()
+            .filter(|operation| operation.file == "v2/provider_config.json")
+            .cloned()
+            .collect();
+        assert!(!desktop_ops.is_empty());
+        assert!(!cli_ops.is_empty());
+        assert_eq!(
+            desktop_ops.len() + cli_ops.len(),
+            definition.features.provider_config.operations.len()
+        );
+
+        let context = PatchContext {
+            target_endpoint: "https://gateway.test".to_string(),
+            target_token: "ccg--zcode".to_string(),
+            agent_id: "zcode".to_string(),
+        };
+
+        let existing_cli = serde_json::json!({
+            "schemaVersion": 1,
+            "config": {
+                "providerConfigRules": {
+                    "providerRules": [
+                        {
+                            "providerId": "user-custom",
+                            "baseUrl": "https://user.example",
+                            "enabled": true
+                        }
+                    ]
+                }
+            }
+        });
+        let existing_str = serde_json::to_string_pretty(&existing_cli).unwrap();
+        let patched_cli = patch_content(ConfigFormat::Json, &existing_str, &cli_ops, &context)
+            .expect("patch zcode cli");
+        let parsed: Value = serde_json::from_str(&patched_cli).unwrap();
+        let rules = parsed["config"]["providerConfigRules"]["providerRules"]
+            .as_array()
+            .expect("providerRules array");
+        assert_eq!(rules.len(), 3);
+        assert_eq!(rules[0]["providerId"], "user-custom");
+        assert_eq!(rules[1]["providerId"], "ccg-openai");
+        assert_eq!(rules[1]["baseUrl"], "https://gateway.test/v1");
+        assert_eq!(rules[1]["apiKey"], "ccg--zcode");
+        assert_eq!(rules[1]["enabled"], true);
+        assert_eq!(rules[2]["providerId"], "ccg-anthropic");
+        assert_eq!(rules[2]["baseUrl"], "https://gateway.test");
+        assert_eq!(rules[2]["apiKey"], "ccg--zcode");
+
+        assert!(
+            operations_applied(ConfigFormat::Json, &patched_cli, &cli_ops, &context)
+                .expect("cli ops applied")
+        );
+
+        let cleaned =
+            safely_remove_operations(ConfigFormat::Json, &patched_cli, &cli_ops, &context)
+                .expect("remove zcode cli ops");
+        let cleaned_val: Value = serde_json::from_str(&cleaned).unwrap();
+        assert_eq!(cleaned_val, existing_cli);
+
+        let from_empty =
+            patch_content(ConfigFormat::Json, "{}", &cli_ops, &context).expect("patch empty");
+        let cleaned_empty =
+            safely_remove_operations(ConfigFormat::Json, &from_empty, &cli_ops, &context)
+                .expect("clean empty");
+        let cleaned_empty_val: Value = serde_json::from_str(&cleaned_empty).unwrap();
+        assert_eq!(cleaned_empty_val, serde_json::json!({ "schemaVersion": 1 }));
+    }
+
+    #[test]
+    fn json_array_selector_supports_partial_and_full_removal() {
+        let context = PatchContext {
+            target_endpoint: "https://gateway.test".to_string(),
+            target_token: "token-1".to_string(),
+            agent_id: "zcode".to_string(),
+        };
+        let ops = vec![
+            ConfigOperation {
+                id: "set-url".to_string(),
+                op: ConfigOperationKind::Set,
+                file: "test.json".to_string(),
+                format: ConfigFormat::Json,
+                private: false,
+                preserve_on_remove: false,
+                path: vec![
+                    "rules".to_string(),
+                    "@providerId=ccg".to_string(),
+                    "baseUrl".to_string(),
+                ],
+                value: Some(Value::String("{target.endpoint}".to_string())),
+            },
+            ConfigOperation {
+                id: "set-key".to_string(),
+                op: ConfigOperationKind::Set,
+                file: "test.json".to_string(),
+                format: ConfigFormat::Json,
+                private: false,
+                preserve_on_remove: false,
+                path: vec![
+                    "rules".to_string(),
+                    "@providerId=ccg".to_string(),
+                    "apiKey".to_string(),
+                ],
+                value: Some(Value::String("{target.token}".to_string())),
+            },
+        ];
+
+        let patched = patch_content(ConfigFormat::Json, "{}", &ops, &context).unwrap();
+        let remove_key = vec![ConfigOperation {
+            id: "rm-key".to_string(),
+            op: ConfigOperationKind::Remove,
+            file: "test.json".to_string(),
+            format: ConfigFormat::Json,
+            private: false,
+            preserve_on_remove: false,
+            path: vec![
+                "rules".to_string(),
+                "@providerId=ccg".to_string(),
+                "apiKey".to_string(),
+            ],
+            value: None,
+        }];
+        let partial = patch_content(ConfigFormat::Json, &patched, &remove_key, &context).unwrap();
+        let partial_val: Value = serde_json::from_str(&partial).unwrap();
+        assert_eq!(
+            partial_val,
+            serde_json::json!({
+                "rules": [{ "providerId": "ccg", "baseUrl": "https://gateway.test" }]
+            })
+        );
+
+        let full_clean =
+            safely_remove_operations(ConfigFormat::Json, &patched, &ops, &context).unwrap();
+        let full_val: Value = serde_json::from_str(&full_clean).unwrap();
+        assert_eq!(full_val, serde_json::json!({}));
     }
 
     #[test]
