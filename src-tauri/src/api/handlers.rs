@@ -17,7 +17,7 @@ use tokio::sync::{mpsc, Mutex};
 use super::AppState;
 use crate::db::models::{Protocol, ProviderHealthEvent, RequestLogInfo, RequestLogItem};
 use crate::services::proxy::{
-    apply_body_model_mapping, apply_url_model_mapping, detect_gateway_profile,
+    apply_body_model_mapping, apply_url_model_mapping, detect_gateway_identity,
     extract_model_from_body, extract_model_from_path, is_stream_completion_line, is_streaming,
     parse_streaming_token_usage, parse_token_usage, stream_body_has_completion, TimeoutConfig,
     TokenUsage,
@@ -143,67 +143,89 @@ pub async fn proxy_handler_catchall(
 
     let full_path = raw_full_path.clone();
 
+    let (token_agent_id, requested_profile) = detect_gateway_identity(&headers);
     let user_agent = headers
         .get("user-agent")
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let agent_match = match agent_service::match_user_agent(&state.db, &user_agent).await {
-        Ok(Some(agent_match)) => agent_match,
-        Ok(None) => {
+
+    let token_agent = match token_agent_id {
+        Some(ref agent_id) => match agent_service::get_agent(&state.db, agent_id).await {
+            Ok(agent) => agent,
+            Err(error) => {
+                tracing::error!(error = %error, "Failed to load Agent definitions");
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        },
+        None => None,
+    };
+
+    let agent = if let Some(agent) = token_agent {
+        agent
+    } else {
+        let agent_match = match agent_service::match_user_agent(&state.db, &user_agent).await {
+            Ok(Some(agent_match)) => agent_match,
+            Ok(None) => {
+                let payload = serde_json::json!({
+                    "type": "unknown_agent",
+                    "user_agent": user_agent,
+                });
+                let key = user_agent.to_lowercase();
+                let _ = agent_service::record_diagnostic(
+                    &state.log_db,
+                    "unknown_agent",
+                    &key,
+                    &payload,
+                )
+                .await;
+                let _ = stats_service::record_system_log_event_dedup(
+                    &state.log_db,
+                    "unknown_agent",
+                    "logs.sysLog.unknown_agent",
+                    payload.clone(),
+                    600,
+                )
+                .await;
+                return Ok(json_error_response(
+                    StatusCode::BAD_REQUEST,
+                    "unknown_agent",
+                    "User-Agent does not match any built-in Agent",
+                ));
+            }
+            Err(error) => {
+                tracing::error!(error = %error, "Failed to load Agent definitions");
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        };
+        let agent = agent_match.selected;
+        if agent_match.matched_agents.len() > 1 {
             let payload = serde_json::json!({
-                "type": "unknown_agent",
+                "type": "config_conflict",
                 "user_agent": user_agent,
+                "matched_agents": agent_match.matched_agents,
+                "selected_agent": agent.id,
             });
-            let key = user_agent.to_lowercase();
+            let key = format!(
+                "{}|{}|{}",
+                user_agent.to_lowercase(),
+                payload["matched_agents"],
+                agent.id
+            );
             let _ =
-                agent_service::record_diagnostic(&state.log_db, "unknown_agent", &key, &payload)
+                agent_service::record_diagnostic(&state.log_db, "config_conflict", &key, &payload)
                     .await;
             let _ = stats_service::record_system_log_event_dedup(
                 &state.log_db,
-                "unknown_agent",
-                "logs.sysLog.unknown_agent",
+                "config_conflict",
+                "logs.sysLog.config_conflict",
                 payload.clone(),
                 600,
             )
             .await;
-            return Ok(json_error_response(
-                StatusCode::BAD_REQUEST,
-                "unknown_agent",
-                "User-Agent does not match any built-in Agent",
-            ));
         }
-        Err(error) => {
-            tracing::error!(error = %error, "Failed to load Agent definitions");
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        }
+        agent
     };
-    let agent = agent_match.selected;
-    if agent_match.matched_agents.len() > 1 {
-        let payload = serde_json::json!({
-            "type": "config_conflict",
-            "user_agent": user_agent,
-            "matched_agents": agent_match.matched_agents,
-            "selected_agent": agent.id,
-        });
-        let key = format!(
-            "{}|{}|{}",
-            user_agent.to_lowercase(),
-            payload["matched_agents"],
-            agent.id
-        );
-        let _ = agent_service::record_diagnostic(&state.log_db, "config_conflict", &key, &payload)
-            .await;
-        let _ = stats_service::record_system_log_event_dedup(
-            &state.log_db,
-            "config_conflict",
-            "logs.sysLog.config_conflict",
-            payload.clone(),
-            600,
-        )
-        .await;
-    }
-    let requested_profile = detect_gateway_profile(&headers);
     let profiles_enabled = agent.features.profiles.enabled;
     let provider_profile = if profiles_enabled {
         requested_profile

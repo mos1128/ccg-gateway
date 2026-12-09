@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::db::models::{Protocol, Provider, ProviderModelMap};
-use crate::services::routing::{profile_from_gateway_token, ProviderWithMaps, DEFAULT_PROFILE};
+use crate::services::routing::{parse_gateway_token, ProviderWithMaps, DEFAULT_PROFILE};
 
 pub struct CapturedHeaders {
     pub headers: Vec<(String, String)>,
@@ -141,19 +141,24 @@ fn bearer_token(value: &str) -> &str {
     value
 }
 
-/// Detect provider profile from the gateway token sent by the CLI.
-pub fn detect_gateway_profile(headers: &HeaderMap) -> String {
+/// Detect agent ID (optional) and provider profile from the gateway token sent by the CLI.
+pub fn detect_gateway_identity(headers: &HeaderMap) -> (Option<String>, String) {
     let header_names = ["authorization", "x-goog-api-key", "x-api-key"];
 
     for name in header_names {
         if let Some(value) = headers.get(name).and_then(|v| v.to_str().ok()) {
-            if let Some(profile) = profile_from_gateway_token(bearer_token(value)) {
-                return profile;
+            if let Some(identity) = parse_gateway_token(bearer_token(value)) {
+                return identity;
             }
         }
     }
 
-    DEFAULT_PROFILE.to_string()
+    (None, DEFAULT_PROFILE.to_string())
+}
+
+/// Detect provider profile from the gateway token sent by the CLI.
+pub fn detect_gateway_profile(headers: &HeaderMap) -> String {
+    detect_gateway_identity(headers).1
 }
 
 /// Normalize auth headers for Anthropic-protocol clients that send `x-api-key`.

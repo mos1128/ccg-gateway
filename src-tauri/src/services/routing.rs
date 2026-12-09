@@ -52,14 +52,53 @@ pub fn gateway_token_for_profile(profile: &str) -> Option<String> {
     }
 }
 
-pub fn profile_from_gateway_token(token: &str) -> Option<String> {
+pub fn gateway_token_for_agent_profile(agent_id: &str, profile: &str) -> String {
+    let agent_id = agent_id.trim();
+    let profile = normalize_profile(Some(profile)).unwrap_or_else(|| DEFAULT_PROFILE.to_string());
+    if profile == DEFAULT_PROFILE {
+        format!("ccg--{}", agent_id)
+    } else {
+        format!("ccg--{}--{}", agent_id, profile)
+    }
+}
+
+fn is_valid_token_agent_id(agent_id: &str) -> bool {
+    !agent_id.is_empty()
+        && agent_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+pub fn parse_gateway_token(token: &str) -> Option<(Option<String>, String)> {
     let token = token.trim();
+    if let Some(rest) = token.strip_prefix("ccg--") {
+        if let Some((agent_id, profile)) = rest.split_once("--") {
+            let agent_id = agent_id.trim();
+            let profile_raw = profile.trim();
+            if !is_valid_token_agent_id(agent_id) || profile_raw.is_empty() {
+                return None;
+            }
+            let profile = normalize_profile(Some(profile_raw))?;
+            return Some((Some(agent_id.to_string()), profile));
+        }
+        let agent_id = rest.trim();
+        if !is_valid_token_agent_id(agent_id) {
+            return None;
+        }
+        return Some((Some(agent_id.to_string()), DEFAULT_PROFILE.to_string()));
+    }
+
     if token == "ccg-gateway" {
-        return Some(DEFAULT_PROFILE.to_string());
+        return Some((None, DEFAULT_PROFILE.to_string()));
     }
 
     let profile = token.strip_prefix("ccg-gateway-")?;
-    normalize_profile(Some(profile))
+    let profile = normalize_profile(Some(profile))?;
+    Some((None, profile))
+}
+
+pub fn profile_from_gateway_token(token: &str) -> Option<String> {
+    parse_gateway_token(token).map(|(_, profile)| profile)
 }
 
 /// 服务商的端点类型能否服务这次请求：协议相同，或两边都在可转换集合里。
@@ -243,4 +282,56 @@ pub async fn get_available_providers(
     }
 
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generates_and_parses_agent_profile_gateway_tokens() {
+        assert_eq!(
+            gateway_token_for_agent_profile("claude_code", "default"),
+            "ccg--claude_code"
+        );
+        assert_eq!(
+            gateway_token_for_agent_profile("claude_code", ""),
+            "ccg--claude_code"
+        );
+        assert_eq!(
+            gateway_token_for_agent_profile("codex", "work"),
+            "ccg--codex--work"
+        );
+
+        assert_eq!(
+            parse_gateway_token("ccg--claude_code"),
+            Some((Some("claude_code".to_string()), "default".to_string()))
+        );
+        assert_eq!(
+            parse_gateway_token("ccg--codex--work"),
+            Some((Some("codex".to_string()), "work".to_string()))
+        );
+        assert_eq!(
+            parse_gateway_token("ccg-gateway"),
+            Some((None, "default".to_string()))
+        );
+        assert_eq!(
+            parse_gateway_token("ccg-gateway-work"),
+            Some((None, "work".to_string()))
+        );
+
+        assert_eq!(parse_gateway_token("ccg--"), None);
+        assert_eq!(parse_gateway_token("ccg--codex--"), None);
+        assert_eq!(parse_gateway_token("ccg----work"), None);
+        assert_eq!(parse_gateway_token("sk-other-key"), None);
+
+        assert_eq!(
+            profile_from_gateway_token("ccg--codex--work"),
+            Some("work".to_string())
+        );
+        assert_eq!(
+            profile_from_gateway_token("ccg-gateway-work"),
+            Some("work".to_string())
+        );
+    }
 }

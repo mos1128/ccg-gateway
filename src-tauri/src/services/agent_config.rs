@@ -4,7 +4,9 @@ use crate::services::agent;
 use crate::services::cli_config::{get_cli_config_dir_path, resolve_cli_config_file_from_dir};
 use crate::services::config_patch::{self, PatchContext};
 use crate::services::provider_profile::validate_provider_profile;
-use crate::services::routing::{gateway_token_for_profile, DEFAULT_PROFILE};
+use crate::services::routing::{
+    gateway_token_for_agent_profile, gateway_token_for_profile, DEFAULT_PROFILE,
+};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -63,7 +65,7 @@ mod tests {
         assert_eq!(value["records"], before["records"]);
         assert_eq!(value["refs"]["USER_KEY"], "keep");
         assert_eq!(value["refs"]["CCG_GATEWAY_API_KEY"], "gateway-token");
-        safely_remove_groups(&groups, &context, &[]).await.unwrap();
+        safely_remove_groups(&groups, &[context], &[]).await.unwrap();
         let value: Value =
             serde_yaml::from_str(&tokio::fs::read_to_string(credentials).await.unwrap()).unwrap();
         assert_eq!(value, before);
@@ -117,7 +119,7 @@ mod tests {
         }
         assert!(!root.join("cordis.patch.yml").exists());
 
-        safely_remove_groups(&groups, &context, &[]).await.unwrap();
+        safely_remove_groups(&groups, &[context], &[]).await.unwrap();
         for name in ["desktop", "web"] {
             let content = tokio::fs::read_to_string(
                 root.join("profiles").join(name).join("cordis.patch.yml"),
@@ -359,6 +361,14 @@ fn ensure_group(
 }
 
 fn gateway_context(agent_id: &str, profile: &str, gateway_endpoint: &str) -> PatchContext {
+    PatchContext {
+        target_endpoint: gateway_endpoint.trim().trim_end_matches('/').to_string(),
+        target_token: gateway_token_for_agent_profile(agent_id, profile),
+        agent_id: agent_id.to_string(),
+    }
+}
+
+fn legacy_gateway_context(agent_id: &str, profile: &str, gateway_endpoint: &str) -> PatchContext {
     PatchContext {
         target_endpoint: gateway_endpoint.trim().trim_end_matches('/').to_string(),
         target_token: gateway_token_for_profile(profile)
@@ -634,9 +644,12 @@ async fn apply_enabled_groups(
 
 async fn safely_remove_groups(
     groups: &[OperationGroup],
-    context: &PatchContext,
+    contexts: &[PatchContext],
     presets: &[PresetTarget],
 ) -> Result<Vec<PathBuf>, String> {
+    let Some(primary_context) = contexts.first() else {
+        return Ok(Vec::new());
+    };
     let mut prepared = Vec::new();
     for group in groups {
         let Some(mut content) = read_optional(&group.path).await? else {
@@ -647,7 +660,7 @@ async fn safely_remove_groups(
                 group.format,
                 &preset.current,
                 &group.operations,
-                context,
+                primary_context,
             ) {
                 Ok(current) => {
                     match config_patch::safely_remove_preset(group.format, &content, &current) {
@@ -667,12 +680,14 @@ async fn safely_remove_groups(
             }
         }
         if !group.operations.is_empty() {
-            content = config_patch::safely_remove_operations(
-                group.format,
-                &content,
-                &group.operations,
-                context,
-            )?;
+            for context in contexts {
+                content = config_patch::safely_remove_operations(
+                    group.format,
+                    &content,
+                    &group.operations,
+                    context,
+                )?;
+            }
         }
         prepared.push((group.path.clone(), content, group.private));
     }
@@ -756,7 +771,8 @@ pub async fn sync_global_preset(
     if enabled {
         apply_enabled_groups(&groups, &context, &presets, write_mode).await
     } else {
-        safely_remove_groups(&groups, &context, &presets).await
+        let contexts = [context, legacy_gateway_context(agent_id, DEFAULT_PROFILE, "")];
+        safely_remove_groups(&groups, &contexts, &presets).await
     }
 }
 
@@ -794,7 +810,11 @@ pub async fn sync_proxy_route_config(
     if enabled {
         apply_enabled_groups(&groups, &context, &presets, write_mode).await
     } else {
-        safely_remove_groups(&groups, &context, &presets).await
+        let contexts = [
+            context,
+            legacy_gateway_context(agent_id, profile, gateway_endpoint),
+        ];
+        safely_remove_groups(&groups, &contexts, &presets).await
     }
 }
 
@@ -817,16 +837,23 @@ pub async fn migrate_gateway_endpoints(
         return Ok(());
     }
 
-    let old_contexts: Vec<_> = old_endpoints
+    let mut old_contexts: Vec<_> = old_endpoints
         .iter()
         .filter(|endpoint| {
             endpoint.trim().trim_end_matches('/') != new_endpoint.trim().trim_end_matches('/')
         })
-        .map(|endpoint| gateway_context(agent_id, profile, endpoint))
+        .flat_map(|endpoint| {
+            [
+                gateway_context(agent_id, profile, endpoint),
+                legacy_gateway_context(agent_id, profile, endpoint),
+            ]
+        })
         .collect();
     if old_contexts.is_empty() {
         return Ok(());
     }
+    // Also recognize configs at the target endpoint that still carry legacy tokens.
+    old_contexts.push(legacy_gateway_context(agent_id, profile, new_endpoint));
     let new_context = gateway_context(agent_id, profile, new_endpoint);
     let mut prepared = Vec::new();
 
@@ -902,4 +929,9 @@ pub async fn is_provider_config_applied(
         &gateway_context(agent_id, profile, gateway_endpoint),
     )
     .await
+        || operation_groups_applied(
+            &groups,
+            &legacy_gateway_context(agent_id, profile, gateway_endpoint),
+        )
+        .await
 }
