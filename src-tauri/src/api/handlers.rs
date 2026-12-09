@@ -236,6 +236,18 @@ pub async fn proxy_handler_catchall(
     let protocol_match = match protocol_service::detect_protocol(&agent, &method, &full_path) {
         Some(protocol_match) => protocol_match,
         None => {
+            if is_models_catalog_request(&method, &full_path) {
+                match build_aggregated_models_response(&state.db, &agent.id, &provider_profile)
+                    .await
+                {
+                    Ok(Some(payload)) => return Ok(json_ok_response(&payload)),
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::error!(error = %error, "Failed to build aggregated models catalog");
+                        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+                    }
+                }
+            }
             // 不匹配任何端点类型的路径（count_tokens、/models 这类辅助端点）不再拒绝：
             // 网关本来就是要把流量转给上游的，挑一家原样透传就好。路径归属决定挑哪家，
             // 一家上游都没有时才报错。
@@ -995,6 +1007,105 @@ async fn thinking_rejected(response: Response<Body>) -> (bool, Response<Body>) {
     };
     let rejected = rejects_thinking(&String::from_utf8_lossy(&bytes).to_lowercase());
     (rejected, Response::from_parts(parts, Body::from(bytes)))
+}
+
+fn json_ok_response(body: &Value) -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("valid JSON response")
+}
+
+fn is_models_catalog_request(method: &axum::http::Method, path_and_query: &str) -> bool {
+    if *method != axum::http::Method::GET {
+        return false;
+    }
+    let path = path_and_query
+        .split_once('?')
+        .map(|(path, _)| path)
+        .unwrap_or(path_and_query)
+        .trim_end_matches('/');
+    matches!(path, "/v1/models" | "/models")
+}
+
+async fn build_aggregated_models_response(
+    db: &sqlx::SqlitePool,
+    agent_id: &str,
+    provider_profile: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    let providers =
+        crate::services::routing::get_enabled_configured_providers(db, agent_id, provider_profile)
+            .await?;
+    if providers.is_empty() {
+        return Ok(None);
+    }
+
+    let provider_ids: Vec<i64> = providers.iter().map(|provider| provider.id).collect();
+    let placeholders = vec!["?"; provider_ids.len()].join(", ");
+
+    let models_sql = format!(
+        "SELECT model_name FROM provider_models WHERE enabled = 1 AND provider_id IN ({}) ORDER BY provider_id, model_name, id",
+        placeholders
+    );
+    let mut models_query = sqlx::query_scalar::<_, String>(&models_sql);
+    for id in &provider_ids {
+        models_query = models_query.bind(*id);
+    }
+    let provider_models = models_query.fetch_all(db).await?;
+
+    let maps_sql = format!(
+        "SELECT source_model FROM provider_model_map WHERE enabled = 1 AND provider_id IN ({}) ORDER BY provider_id, id",
+        placeholders
+    );
+    let mut maps_query = sqlx::query_scalar::<_, String>(&maps_sql);
+    for id in &provider_ids {
+        maps_query = maps_query.bind(*id);
+    }
+    let mapped_models = maps_query.fetch_all(db).await?;
+
+    let mut seen = std::collections::HashSet::new();
+    let mut collected = Vec::new();
+    for raw_model in provider_models.into_iter().chain(
+        mapped_models
+            .into_iter()
+            .filter(|source| !source.contains('*')),
+    ) {
+        let model = raw_model.trim();
+        if model.is_empty() {
+            continue;
+        }
+        if seen.insert(model.to_ascii_lowercase()) {
+            collected.push(model.to_string());
+        }
+    }
+
+    if collected.is_empty() {
+        return Ok(None);
+    }
+
+    collected.sort_by(|left, right| {
+        left.to_ascii_lowercase()
+            .cmp(&right.to_ascii_lowercase())
+            .then_with(|| left.cmp(right))
+    });
+
+    let data: Vec<Value> = collected
+        .into_iter()
+        .map(|model_id| {
+            serde_json::json!({
+                "id": model_id,
+                "object": "model",
+                "created": 0,
+                "owned_by": "ccg-gateway",
+            })
+        })
+        .collect();
+
+    Ok(Some(serde_json::json!({
+        "object": "list",
+        "data": data,
+    })))
 }
 
 fn json_error_response(status: StatusCode, error_type: &str, message: &str) -> Response<Body> {
@@ -3166,4 +3277,135 @@ async fn record_request_stats(
     };
 
     emit_request_log_event(state, event, log_id).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn setup_models_test_db() -> sqlx::SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite pool");
+
+        sqlx::query(
+            r#"
+            CREATE TABLE providers (
+                id INTEGER PRIMARY KEY,
+                cli_type TEXT NOT NULL,
+                profile TEXT NOT NULL DEFAULT 'default',
+                protocol TEXT NOT NULL DEFAULT 'anthropic_messages',
+                name TEXT NOT NULL,
+                base_url TEXT NOT NULL,
+                api_key TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                blacklisted_until INTEGER,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                custom_useragent TEXT,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                price_multiplier REAL NOT NULL DEFAULT 1,
+                translate_max_tokens INTEGER NOT NULL DEFAULT 32000
+            );
+            CREATE TABLE provider_models (
+                id INTEGER PRIMARY KEY,
+                provider_id INTEGER NOT NULL,
+                model_name TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'auto',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                first_seen_at INTEGER NOT NULL DEFAULT 0,
+                last_seen_at INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE provider_model_map (
+                id INTEGER PRIMARY KEY,
+                provider_id INTEGER NOT NULL,
+                source_model TEXT NOT NULL,
+                target_model TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1
+            );
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .expect("create tables");
+
+        pool
+    }
+
+    #[tokio::test]
+    async fn aggregated_models_collects_dedupes_sorts_and_filters_wildcards() {
+        let pool = setup_models_test_db().await;
+        sqlx::query(
+            r#"
+            INSERT INTO providers (id, cli_type, profile, protocol, name, base_url, api_key, enabled, sort_order) VALUES
+                (1, 'opencode', 'default', 'anthropic_messages', 'p1', 'https://a.example', 'k1', 1, 1),
+                (2, 'opencode', 'default', 'openai_responses', 'p2', 'https://b.example', 'k2', 1, 2),
+                (3, 'opencode', 'default', 'openai_chat', 'disabled', 'https://c.example', 'k3', 0, 3),
+                (4, 'codex', 'default', 'openai_responses', 'other-agent', 'https://d.example', 'k4', 1, 4);
+            INSERT INTO provider_models (id, provider_id, model_name, enabled) VALUES
+                (1, 1, 'claude-sonnet-4-6', 1),
+                (2, 1, 'disabled-model', 0),
+                (3, 2, 'gpt-5.2', 1),
+                (4, 2, 'Claude-Sonnet-4-6', 1),
+                (5, 3, 'secret-disabled-provider-model', 1),
+                (6, 4, 'codex-only-model', 1);
+            INSERT INTO provider_model_map (id, provider_id, source_model, target_model, enabled) VALUES
+                (1, 1, 'claude-*', 'claude-sonnet-4-6', 1),
+                (2, 1, 'my-custom-alias', 'claude-sonnet-4-6', 1),
+                (3, 2, 'GPT-5.2', 'gpt-5.2-codex', 1),
+                (4, 2, 'disabled-map', 'gpt-5.2', 0);
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .expect("seed fixtures");
+
+        let response = build_aggregated_models_response(&pool, "opencode", "default")
+            .await
+            .expect("query models")
+            .expect("non-empty models catalog");
+
+        assert_eq!(response["object"], "list");
+        let ids: Vec<&str> = response["data"]
+            .as_array()
+            .expect("data array")
+            .iter()
+            .map(|item| item["id"].as_str().expect("id string"))
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["claude-sonnet-4-6", "gpt-5.2", "my-custom-alias"]
+        );
+        assert_eq!(response["data"][0]["object"], "model");
+        assert_eq!(response["data"][0]["created"], 0);
+        assert_eq!(response["data"][0]["owned_by"], "ccg-gateway");
+    }
+
+    #[tokio::test]
+    async fn aggregated_models_returns_none_when_empty_for_passthrough_fallback() {
+        let pool = setup_models_test_db().await;
+        sqlx::query(
+            r#"
+            INSERT INTO providers (id, cli_type, profile, protocol, name, base_url, api_key, enabled) VALUES
+                (1, 'opencode', 'default', 'openai_chat', 'p1', 'https://a.example', 'k1', 1);
+            INSERT INTO provider_model_map (id, provider_id, source_model, target_model, enabled) VALUES
+                (1, 1, 'gpt-*', 'gpt-5.2', 1);
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .expect("seed empty catalog");
+
+        let response = build_aggregated_models_response(&pool, "opencode", "default")
+            .await
+            .expect("query models");
+        assert!(response.is_none());
+
+        assert!(is_models_catalog_request(&axum::http::Method::GET, "/v1/models"));
+        assert!(is_models_catalog_request(&axum::http::Method::GET, "/models?limit=10"));
+        assert!(!is_models_catalog_request(&axum::http::Method::POST, "/v1/models"));
+    }
 }
