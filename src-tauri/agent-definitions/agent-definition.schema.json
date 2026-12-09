@@ -167,7 +167,7 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "file": { "type": "string", "minLength": 1 },
-        "format": { "enum": ["json", "toml", "yaml"] },
+        "format": { "enum": ["json", "jsonc", "toml", "yaml"] },
         "adapter": { "enum": ["opencode", "dsh"] },
         "servers_path": {
           "type": "array",
@@ -188,7 +188,7 @@
           },
           "else": {
             "properties": {
-              "format": { "enum": ["json", "toml"] },
+              "format": { "enum": ["json", "jsonc", "toml"] },
               "servers_path": { "minItems": 1 }
             }
           }
@@ -198,7 +198,7 @@
             "properties": { "adapter": { "const": "opencode" } },
             "required": ["adapter"]
           },
-          "then": { "properties": { "format": { "const": "json" } } }
+          "then": { "properties": { "format": { "enum": ["json", "jsonc"] } } }
         }
       ],
       "additionalProperties": false
@@ -275,7 +275,7 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "file": { "type": "string", "minLength": 1 },
-        "format": { "enum": ["json", "toml", "yaml", "cordis_yaml"] }
+        "format": { "enum": ["json", "jsonc", "toml", "yaml", "cordis_yaml"] }
       },
       "additionalProperties": false
     },

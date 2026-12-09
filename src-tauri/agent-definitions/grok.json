@@ -19,6 +19,7 @@
     ]
   },
   "config_dir": "~/.grok",
+  "config_dir_env": "GROK_HOME",
   "user_agent": ["grok-cli", "grok-shell"],
   "protocols": ["openai_responses", "anthropic_messages", "openai_chat"],
   "features": {
@@ -144,6 +145,7 @@
           "id": "replace-grok-auth",
           "op": "replace_file",
           "file": "auth.json",
+          "private": true,
           "content_from": { "file_id": "grok_auth" }
         }
       ]

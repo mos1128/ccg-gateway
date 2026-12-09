@@ -255,10 +255,10 @@ fn validate_definition(value: &Value, file: &Path, ids: &mut HashSet<String>) ->
                 required_string(feature, "file", file);
                 if !matches!(
                     feature.get("format").and_then(Value::as_str),
-                    Some("json" | "toml" | "yaml" | "cordis_yaml")
+                    Some("json" | "jsonc" | "toml" | "yaml" | "cordis_yaml")
                 ) {
                     panic!(
-                        "{}: enabled global_preset needs a JSON, TOML, YAML or Cordis YAML target",
+                        "{}: enabled global_preset needs a JSON, JSONC, TOML, YAML or Cordis YAML target",
                         file.display()
                     );
                 }
@@ -428,9 +428,9 @@ fn validate_definition(value: &Value, file: &Path, ids: &mut HashSet<String>) ->
                 let valid_target = if adapter == Some("dsh") {
                     format == Some("yaml") && !non_empty_array(feature, "servers_path")
                 } else {
-                    matches!(format, Some("json" | "toml"))
+                    matches!(format, Some("json" | "jsonc" | "toml"))
                         && non_empty_array(feature, "servers_path")
-                        && (adapter != Some("opencode") || format == Some("json"))
+                        && (adapter != Some("opencode") || matches!(format, Some("json" | "jsonc")))
                 };
                 if !has_file || !valid_target {
                     panic!(

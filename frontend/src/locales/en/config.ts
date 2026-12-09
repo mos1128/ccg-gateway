@@ -102,6 +102,7 @@ export default {
     syncFailed: 'Failed to sync',
     listFailed: 'Failed to load the backup list',
     yamlInvalid: 'YAML format error',
-    tomlInvalid: 'TOML format error'
+    tomlInvalid: 'TOML format error',
+    jsonInvalid: 'Invalid JSON / JSONC format'
   }
 }

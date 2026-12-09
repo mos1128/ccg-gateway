@@ -339,6 +339,19 @@ pub fn has_cordis_block(content: &str) -> bool {
     cordis::has_block(content)
 }
 
+pub(crate) fn jsonc_mcp_contains(content: &str, servers_path: &[String], mcp_name: &str) -> bool {
+    jsonc::mcp_contains(content, servers_path, mcp_name)
+}
+
+pub(crate) fn jsonc_mcp_sync(
+    content: &str,
+    servers_path: &[String],
+    mcp_name: &str,
+    mcp_config: Option<&Value>,
+) -> Result<Option<String>, String> {
+    jsonc::mcp_sync(content, servers_path, mcp_name, mcp_config)
+}
+
 pub fn validate_preset(format: ConfigFormat, content: &str) -> Result<(), String> {
     apply_preset(format, "", content).map(|_| ())
 }
@@ -416,7 +429,7 @@ mod template_tests {
             target_token: "token-123".to_string(),
             agent_id: "opencode".to_string(),
         };
-        let output = patch_content(ConfigFormat::Json, "{}", &operations, &context).unwrap();
+        let output = patch_content(ConfigFormat::Jsonc, "{}", &operations, &context).unwrap();
         let value: Value = serde_json::from_str(&output).unwrap();
 
         assert_eq!(
@@ -432,6 +445,39 @@ mod template_tests {
             definition.features.mcp.servers_path,
             vec!["mcp".to_string(), "servers".to_string()]
         );
+    }
+
+    #[test]
+    fn jsonc_preset_and_mcp_preserve_comments() {
+        let target = "{\n  // keep comment\n  \"theme\": \"dark\"\n}\n";
+        let preset = "{\n  // preset comment\n  \"model\": \"claude-sonnet-4-6\"\n}\n";
+
+        let applied = apply_preset(ConfigFormat::Jsonc, target, preset).expect("apply jsonc preset");
+        assert!(applied.contains("// keep comment"));
+        assert!(applied.contains("\"model\": \"claude-sonnet-4-6\""));
+
+        let removed =
+            safely_remove_preset(ConfigFormat::Jsonc, &applied, preset).expect("remove jsonc preset");
+        assert!(removed.contains("// keep comment"));
+        assert!(!removed.contains("\"claude-sonnet-4-6\""));
+
+        let servers_path = vec!["mcpServers".to_string()];
+        let synced = jsonc_mcp_sync(
+            target,
+            &servers_path,
+            "context7",
+            Some(&serde_json::json!({ "command": "npx" })),
+        )
+        .expect("sync jsonc mcp")
+        .expect("updated jsonc");
+        assert!(synced.contains("// keep comment"));
+        assert!(jsonc_mcp_contains(&synced, &servers_path, "context7"));
+
+        let cleared = jsonc_mcp_sync(&synced, &servers_path, "context7", None)
+            .expect("remove jsonc mcp")
+            .expect("updated jsonc");
+        assert!(cleared.contains("// keep comment"));
+        assert!(!jsonc_mcp_contains(&cleared, &servers_path, "context7"));
     }
 }
 
@@ -519,11 +565,20 @@ mod agent_template_path_tests {
     #[test]
     fn pi_template_uses_settings_and_auth_files() {
         let definition = definition(include_str!("../../../agent-definitions/pi.json"));
+        assert_eq!(definition.config_dir, "~/.pi/agent");
+        assert_eq!(
+            definition.config_dir_env.as_deref(),
+            Some("PI_CODING_AGENT_DIR")
+        );
         assert_eq!(
             definition.features.global_preset.file.as_deref(),
-            Some("agent/settings.json")
+            Some("settings.json")
         );
-        assert_eq!(first_operation_file(&definition), Some("agent/models.json"));
+        assert_eq!(
+            definition.features.global_preset.format,
+            Some(crate::db::models::ConfigFormat::Jsonc)
+        );
+        assert_eq!(first_operation_file(&definition), Some("models.json"));
 
         assert!(definition.features.official_login.enabled);
         let operation = definition
@@ -532,7 +587,7 @@ mod agent_template_path_tests {
             .operations
             .first()
             .expect("pi auth operation");
-        assert_eq!(operation.file, "agent/auth.json");
+        assert_eq!(operation.file, "auth.json");
         assert_eq!(
             operation
                 .content_from

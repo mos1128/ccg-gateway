@@ -363,6 +363,7 @@ const isJsonFormat = computed(() => globalPresetFeature.value?.format === 'json'
 const presetFileLabel = computed(() => {
   switch (globalPresetFeature.value?.format) {
     case 'json':
+    case 'jsonc':
       return 'settings.json'
     case 'yaml':
       return 'models.yml'
@@ -412,13 +413,17 @@ async function validatePresetConfig(): Promise<boolean> {
     return !presetValidationError.value
   }
   const format = globalPresetFeature.value?.format
-  if (format === 'toml' || format === 'yaml' || format === 'cordis_yaml') {
+  if (format === 'jsonc' || format === 'toml' || format === 'yaml' || format === 'cordis_yaml') {
     try {
       await agentsApi.validateConfigContent(format, config)
     } catch (error) {
       presetValidationError.value = getErrorMessage(
         error,
-        format === 'toml' ? t('config.msg.tomlInvalid') : t('config.msg.yamlInvalid'),
+        format === 'jsonc'
+          ? t('config.msg.jsonInvalid')
+          : format === 'toml'
+            ? t('config.msg.tomlInvalid')
+            : t('config.msg.yamlInvalid'),
       )
       return false
     }

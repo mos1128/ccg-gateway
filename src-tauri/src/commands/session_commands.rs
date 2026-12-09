@@ -3690,7 +3690,12 @@ fn get_grok_messages(
 // 树结构：按 leaf 回溯 parentId 取活跃分支；leaf 取文件中最后出现的带 id 的条目。
 
 fn pi_family_sessions_root(base_dir: &std::path::Path) -> std::path::PathBuf {
-    base_dir.join("agent").join("sessions")
+    let direct_sessions = base_dir.join("sessions");
+    if direct_sessions.is_dir() || !base_dir.join("agent").exists() {
+        direct_sessions
+    } else {
+        base_dir.join("agent").join("sessions")
+    }
 }
 
 fn pi_family_file_mtime(path: &std::path::Path) -> f64 {

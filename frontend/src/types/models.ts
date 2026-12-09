@@ -109,7 +109,7 @@ export interface OfficialLoginFeature extends ToggleFeature {
 
 export interface McpFeature extends ToggleFeature {
   file?: string | null
-  format?: 'json' | 'toml' | 'yaml' | null
+  format?: 'json' | 'jsonc' | 'toml' | 'yaml' | null
   adapter?: 'opencode' | 'dsh' | null
   servers_path?: string[]
 }

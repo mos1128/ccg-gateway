@@ -15,6 +15,7 @@
     ]
   },
   "config_dir": "~/.claude",
+  "config_dir_env": "CLAUDE_CONFIG_DIR",
   "user_agent": ["claude-cli", "claude-code"],
   "protocols": ["anthropic_messages"],
   "features": {
@@ -25,7 +26,7 @@
           "id": "set-endpoint",
           "op": "set",
           "file": "settings.json",
-          "format": "json",
+          "format": "jsonc",
           "path": ["env", "ANTHROPIC_BASE_URL"],
           "value": "{target.endpoint}"
         },
@@ -33,7 +34,7 @@
           "id": "set-token",
           "op": "set",
           "file": "settings.json",
-          "format": "json",
+          "format": "jsonc",
           "path": ["env", "ANTHROPIC_AUTH_TOKEN"],
           "value": "{target.token}"
         }
@@ -42,7 +43,7 @@
     "global_preset": {
       "enabled": true,
       "file": "settings.json",
-      "format": "json"
+      "format": "jsonc"
     },
     "profiles": {
       "enabled": true,
@@ -52,7 +53,7 @@
           "id": "set-profile-endpoint",
           "op": "set",
           "file": "{profile.relative_path}",
-          "format": "json",
+          "format": "jsonc",
           "path": ["env", "ANTHROPIC_BASE_URL"],
           "value": "{target.endpoint}"
         },
@@ -60,7 +61,7 @@
           "id": "set-profile-token",
           "op": "set",
           "file": "{profile.relative_path}",
-          "format": "json",
+          "format": "jsonc",
           "path": ["env", "ANTHROPIC_AUTH_TOKEN"],
           "value": "{target.token}"
         }
@@ -88,8 +89,8 @@
     "skills": { "enabled": true, "directory": "skills" },
     "mcp": {
       "enabled": true,
-      "file": "../.claude.json",
-      "format": "json",
+      "file": "~/.claude.json",
+      "format": "jsonc",
       "servers_path": ["mcpServers"]
     },
     "sessions": { "enabled": true, "adapter": "claude_code" },

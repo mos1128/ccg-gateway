@@ -102,6 +102,7 @@ export default {
     syncFailed: '同步失败',
     listFailed: '读取备份列表失败',
     yamlInvalid: 'YAML 格式错误',
-    tomlInvalid: 'TOML 格式错误'
+    tomlInvalid: 'TOML 格式错误',
+    jsonInvalid: 'JSON / JSONC 格式错误'
   }
 }

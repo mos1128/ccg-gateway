@@ -19,7 +19,8 @@
       }
     ]
   },
-  "config_dir": "~/.pi",
+  "config_dir": "~/.pi/agent",
+  "config_dir_env": "PI_CODING_AGENT_DIR",
   "user_agent": ["pi/"],
   "protocols": ["openai_responses", "anthropic_messages", "openai_chat"],
   "features": {
@@ -29,56 +30,56 @@
         {
           "id": "set-openai-endpoint",
           "op": "set",
-          "file": "agent/models.json",
-          "format": "json",
+          "file": "models.json",
+          "format": "jsonc",
           "path": ["providers", "openai", "baseUrl"],
           "value": "{target.endpoint}"
         },
         {
           "id": "set-openai-token",
           "op": "set",
-          "file": "agent/models.json",
-          "format": "json",
+          "file": "models.json",
+          "format": "jsonc",
           "path": ["providers", "openai", "apiKey"],
           "value": "{target.token}"
         },
         {
           "id": "set-openai-api",
           "op": "set",
-          "file": "agent/models.json",
-          "format": "json",
+          "file": "models.json",
+          "format": "jsonc",
           "path": ["providers", "openai", "api"],
           "value": "openai-responses"
         },
         {
           "id": "set-openai-auth-header",
           "op": "set",
-          "file": "agent/models.json",
-          "format": "json",
+          "file": "models.json",
+          "format": "jsonc",
           "path": ["providers", "openai", "authHeader"],
           "value": true
         },
         {
           "id": "set-anthropic-endpoint",
           "op": "set",
-          "file": "agent/models.json",
-          "format": "json",
+          "file": "models.json",
+          "format": "jsonc",
           "path": ["providers", "anthropic", "baseUrl"],
           "value": "{target.endpoint}"
         },
         {
           "id": "set-anthropic-token",
           "op": "set",
-          "file": "agent/models.json",
-          "format": "json",
+          "file": "models.json",
+          "format": "jsonc",
           "path": ["providers", "anthropic", "apiKey"],
           "value": "{target.token}"
         },
         {
           "id": "set-anthropic-api",
           "op": "set",
-          "file": "agent/models.json",
-          "format": "json",
+          "file": "models.json",
+          "format": "jsonc",
           "path": ["providers", "anthropic", "api"],
           "value": "anthropic-messages"
         }
@@ -86,8 +87,8 @@
     },
     "global_preset": {
       "enabled": true,
-      "file": "agent/settings.json",
-      "format": "json"
+      "file": "settings.json",
+      "format": "jsonc"
     },
     "profiles": { "enabled": false },
     "official_login": {
@@ -96,7 +97,7 @@
         {
           "id": "replace-pi-auth",
           "op": "replace_file",
-          "file": "agent/auth.json",
+          "file": "auth.json",
           "format": "json",
           "private": true,
           "content_from": { "file_id": "pi_auth" }
@@ -105,15 +106,15 @@
     },
     "model_mapping": { "enabled": true },
     "token_usage": { "enabled": true },
-    "skills": { "enabled": true, "directory": "agent/skills" },
+    "skills": { "enabled": true, "directory": "skills" },
     "mcp": {
       "enabled": true,
-      "file": "agent/mcp.json",
-      "format": "json",
+      "file": "mcp.json",
+      "format": "jsonc",
       "servers_path": ["mcpServers"]
     },
     "sessions": { "enabled": true, "adapter": "pi" },
     "plugins": { "enabled": false },
-    "prompts": { "enabled": true, "file": "agent/AGENTS.md" }
+    "prompts": { "enabled": true, "file": "AGENTS.md" }
   }
 }

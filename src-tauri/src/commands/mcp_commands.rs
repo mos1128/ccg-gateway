@@ -32,7 +32,9 @@ async fn resolve_mcp_target(db: &SqlitePool, agent_id: &str) -> Result<McpTarget
         _ => {
             if !matches!(
                 format,
-                crate::db::models::ConfigFormat::Json | crate::db::models::ConfigFormat::Toml
+                crate::db::models::ConfigFormat::Json
+                    | crate::db::models::ConfigFormat::Jsonc
+                    | crate::db::models::ConfigFormat::Toml
             ) {
                 return Err(crate::tr!("err.mcp.format_json_toml_only", agent_id));
             }
@@ -211,6 +213,9 @@ async fn mcp_enabled_in_file_async(db: &SqlitePool, agent_id: &str, mcp_name: &s
                         .map(|servers| servers.contains_key(mcp_name))
                 })
                 .unwrap_or(false)
+        }
+        crate::db::models::ConfigFormat::Jsonc => {
+            crate::services::config_patch::jsonc_mcp_contains(&content, &target.servers_path, mcp_name)
         }
         crate::db::models::ConfigFormat::Toml => content
             .parse::<toml_edit::DocumentMut>()
@@ -472,6 +477,9 @@ async fn sync_mcp_to_cli_async(
         crate::db::models::ConfigFormat::Json => {
             sync_json_mcp(&target, mcp_name, mcp_config_json, is_enabled).await
         }
+        crate::db::models::ConfigFormat::Jsonc => {
+            sync_jsonc_mcp(&target, mcp_name, mcp_config_json, is_enabled).await
+        }
         crate::db::models::ConfigFormat::Toml => {
             sync_toml_mcp(&target, mcp_name, mcp_config_json, is_enabled).await
         }
@@ -527,15 +535,59 @@ async fn sync_json_mcp(
         return Ok(());
     }
 
-    if let Some(parent) = target.path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
     let content = serde_json::to_string_pretty(&config).map_err(|error| error.to_string())?;
-    tokio::fs::write(&target.path, content)
-        .await
-        .map_err(|error| error.to_string())
+    crate::services::config_patch::write_atomic_text(&target.path, &content).await
+}
+
+async fn sync_jsonc_mcp(
+    target: &McpTarget,
+    mcp_name: &str,
+    mcp_config_json: &str,
+    is_enabled: bool,
+) -> Result<()> {
+    let existing = if tokio::fs::try_exists(&target.path).await.unwrap_or(false) {
+        tokio::fs::read_to_string(&target.path)
+            .await
+            .map_err(|error| error.to_string())?
+    } else {
+        String::new()
+    };
+
+    let mcp_config = if is_enabled {
+        Some(
+            serde_json::from_str::<serde_json::Value>(mcp_config_json)
+                .map_err(|error| crate::tr!("err.mcp.json_invalid", error))?,
+        )
+    } else {
+        None
+    };
+
+    let updated = match crate::services::config_patch::jsonc_mcp_sync(
+        &existing,
+        &target.servers_path,
+        mcp_name,
+        mcp_config.as_ref(),
+    ) {
+        Ok(Some(updated)) => updated,
+        Ok(None) => return Ok(()),
+        Err(error) if is_enabled => {
+            return Err(crate::tr!(
+                "err.mcp.parse_failed_not_written",
+                target.path.display(),
+                error
+            ));
+        }
+        Err(error) => {
+            tracing::warn!(
+                "Failed to parse {}, leaving file untouched: {}",
+                target.path.display(),
+                error
+            );
+            return Ok(());
+        }
+    };
+
+    crate::services::config_patch::write_atomic_text(&target.path, &updated).await
 }
 
 async fn sync_toml_mcp(
@@ -580,14 +632,7 @@ async fn sync_toml_mcp(
         return Ok(());
     }
 
-    if let Some(parent) = target.path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
-    tokio::fs::write(&target.path, document.to_string())
-        .await
-        .map_err(|error| error.to_string())
+    crate::services::config_patch::write_atomic_text(&target.path, &document.to_string()).await
 }
 
 async fn sync_enabled_mcp_to_cli(

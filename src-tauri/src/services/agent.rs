@@ -194,6 +194,7 @@ fn validate_global_preset(definition: &AgentDefinition) -> Result<(), String> {
         feature.format,
         Some(
             crate::db::models::ConfigFormat::Json
+                | crate::db::models::ConfigFormat::Jsonc
                 | crate::db::models::ConfigFormat::Toml
                 | crate::db::models::ConfigFormat::Yaml
                 | crate::db::models::ConfigFormat::CordisYaml
@@ -415,12 +416,22 @@ fn validate_mcp(feature: &McpFeature) -> Result<(), String> {
         adapter => {
             if !matches!(
                 feature.format,
-                Some(crate::db::models::ConfigFormat::Json | crate::db::models::ConfigFormat::Toml)
+                Some(
+                    crate::db::models::ConfigFormat::Json
+                        | crate::db::models::ConfigFormat::Jsonc
+                        | crate::db::models::ConfigFormat::Toml
+                )
             ) {
                 return Err(crate::tr!("err.agent.mcp_format_invalid"));
             }
             if adapter == Some(McpAdapter::Opencode)
-                && feature.format != Some(crate::db::models::ConfigFormat::Json)
+                && !matches!(
+                    feature.format,
+                    Some(
+                        crate::db::models::ConfigFormat::Json
+                            | crate::db::models::ConfigFormat::Jsonc
+                    )
+                )
             {
                 return Err(crate::tr!("err.agent.mcp_opencode_json_only"));
             }

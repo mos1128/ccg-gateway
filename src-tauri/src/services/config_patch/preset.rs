@@ -1,4 +1,6 @@
+use super::jsonc;
 use crate::db::models::ConfigFormat;
+use edikt_core::{Document, Value as EdiktValue};
 use serde_json::{Map, Value};
 use toml_edit::{DocumentMut, Item, Table};
 
@@ -106,6 +108,62 @@ fn items_equal(left: &Item, right: &Item) -> bool {
         .is_some_and(|(left, right)| left == right)
 }
 
+fn apply_jsonc_object(
+    doc: &mut edikt_jsonc::Jsonc,
+    prefix: &[String],
+    entries: &[(String, EdiktValue)],
+) -> Result<(), String> {
+    for (key, value) in entries {
+        let mut path = prefix.to_vec();
+        path.push(key.clone());
+        let path_steps = jsonc::steps(&path);
+        match value {
+            EdiktValue::Object(sub_entries)
+                if matches!(doc.value_at(&path_steps), Some(EdiktValue::Object(_))) =>
+            {
+                apply_jsonc_object(doc, &path, sub_entries)?;
+            }
+            _ => {
+                doc.set(&path_steps, value)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remove_jsonc_object(
+    doc: &mut edikt_jsonc::Jsonc,
+    prefix: &[String],
+    entries: &[(String, EdiktValue)],
+) -> Result<(), String> {
+    for (key, value) in entries {
+        let mut path = prefix.to_vec();
+        path.push(key.clone());
+        let path_steps = jsonc::steps(&path);
+        match (doc.value_at(&path_steps), value) {
+            (Some(EdiktValue::Object(cur_entries)), EdiktValue::Object(sub_entries)) => {
+                if sub_entries.is_empty() && cur_entries.is_empty() {
+                    doc.delete(&path_steps).map_err(|error| error.to_string())?;
+                } else if !sub_entries.is_empty() {
+                    remove_jsonc_object(doc, &path, sub_entries)?;
+                    if matches!(
+                        doc.value_at(&path_steps),
+                        Some(EdiktValue::Object(ref remaining)) if remaining.is_empty()
+                    ) {
+                        doc.delete(&path_steps).map_err(|error| error.to_string())?;
+                    }
+                }
+            }
+            (Some(current), expected) if current.value_eq(expected) => {
+                doc.delete(&path_steps).map_err(|error| error.to_string())?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn apply(
     format: ConfigFormat,
     content: &str,
@@ -117,6 +175,15 @@ pub(super) fn apply(
             let preset = parse_json(preset_content, &crate::tr!("patch.label.preset"))?;
             merge_json(&mut current, &preset);
             serde_json::to_string_pretty(&current).map_err(|error| error.to_string())
+        }
+        ConfigFormat::Jsonc => {
+            let mut current = jsonc::parse_object_doc(content, &crate::tr!("patch.label.target"))?;
+            let preset =
+                jsonc::parse_object_doc(preset_content, &crate::tr!("patch.label.preset"))?;
+            if let EdiktValue::Object(entries) = preset.to_value() {
+                apply_jsonc_object(&mut current, &[], &entries)?;
+            }
+            Ok(current.to_source())
         }
         ConfigFormat::Yaml => {
             let mut current =
@@ -132,7 +199,7 @@ pub(super) fn apply(
             merge_toml(current.as_table_mut(), preset.as_table());
             Ok(current.to_string())
         }
-        ConfigFormat::Jsonc | ConfigFormat::Env | ConfigFormat::CordisYaml => {
+        ConfigFormat::Env | ConfigFormat::CordisYaml => {
             Err(crate::tr!("err.patch.preset_format_unsupported"))
         }
     }
@@ -153,6 +220,15 @@ pub(super) fn remove(
             remove_matching_json(&mut current, &preset);
             serde_json::to_string_pretty(&current).map_err(|error| error.to_string())
         }
+        ConfigFormat::Jsonc => {
+            let mut current = jsonc::parse_object_doc(content, &crate::tr!("patch.label.target"))?;
+            let preset =
+                jsonc::parse_object_doc(preset_content, &crate::tr!("patch.label.preset"))?;
+            if let EdiktValue::Object(entries) = preset.to_value() {
+                remove_jsonc_object(&mut current, &[], &entries)?;
+            }
+            Ok(current.to_source())
+        }
         ConfigFormat::Yaml => {
             let mut current =
                 super::yaml::parse_object(content, &crate::tr!("patch.label.target"))?;
@@ -167,7 +243,7 @@ pub(super) fn remove(
             remove_matching_toml(current.as_table_mut(), preset.as_table());
             Ok(current.to_string())
         }
-        ConfigFormat::Jsonc | ConfigFormat::Env | ConfigFormat::CordisYaml => {
+        ConfigFormat::Env | ConfigFormat::CordisYaml => {
             Err(crate::tr!("err.patch.preset_format_unsupported"))
         }
     }

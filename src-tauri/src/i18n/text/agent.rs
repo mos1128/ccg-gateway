@@ -149,12 +149,12 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
             Lang::En => "mcp adapter dsh does not use servers_path",
         },
         "err.agent.mcp_format_invalid" => match lang {
-            Lang::Zh => "enabled mcp 只支持 json 或 toml",
-            Lang::En => "enabled mcp only supports json or toml",
+            Lang::Zh => "enabled mcp 只支持 json、jsonc 或 toml",
+            Lang::En => "enabled mcp only supports json, jsonc, or toml",
         },
         "err.agent.mcp_opencode_json_only" => match lang {
-            Lang::Zh => "mcp adapter opencode 只支持 json format",
-            Lang::En => "mcp adapter opencode only supports json format",
+            Lang::Zh => "mcp adapter opencode 只支持 json 或 jsonc format",
+            Lang::En => "mcp adapter opencode only supports json or jsonc format",
         },
         "err.agent.mcp_servers_path_required" => match lang {
             Lang::Zh => "enabled mcp 必须提供非空 servers_path",

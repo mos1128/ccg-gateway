@@ -176,7 +176,7 @@ Agent 模板是一个声明式 JSON 文件，用来告诉 CCG Gateway：如何�
 | --- | --- | --- |
 | `enabled` | `true` / `false` | 是否允许写入全局预设。 |
 | `file` | 非空路径字符串 | 默认配置档案使用的预设文件。与配置 operation 一样支持一个 `*` 目录段。 |
-| `format` | `json`、`toml`、`yaml` 或 `cordis_yaml` | 预设文件格式。`cordis_yaml` 的输入仍为 YAML 映射，以条目 ID 为键、完整配置对象为值。 |
+| `format` | `json`、`jsonc`、`toml`、`yaml` 或 `cordis_yaml` | 预设文件格式。`cordis_yaml` 的输入仍为 YAML 映射，以条目 ID 为键、完整配置对象为值。 |
 
 `global_preset` 只作用于默认配置档案。它与 `provider_config.operations` 写入同一文件和字段时，该预设字段会被忽略，避免覆盖地址、密钥等核心配置。
 
@@ -274,7 +274,7 @@ Codex 使用官方用户级目录 `$HOME/.agents/skills`：
 ```json
 "skills": {
   "enabled": true,
-  "directory": "../.agents/skills"
+  "directory": "~/.agents/skills"
 }
 ```
 
@@ -286,9 +286,9 @@ Codex 仍会读取旧的 `$CODEX_HOME/skills`，但源码已将其标记为 depr
 | --- | --- | --- |
 | `enabled` | `true` / `false` | 是否支持 MCP 配置管理。 |
 | `file` | 非空路径字符串 | `enabled: true` 时必填，表示 MCP 所在配置文件。 |
-| `format` | `json`、`toml` 或 `yaml` | MCP 配置文件格式；`yaml` 仅供 `dsh` adapter 使用。 |
+| `format` | `json`、`jsonc`、`toml` 或 `yaml` | MCP 配置文件格式；`yaml` 仅供 `dsh` adapter 使用。 |
 | `servers_path` | 非空字符串数组 | MCP 服务集合在配置文件中的字段路径，例如 `["mcpServers"]` 或 `["mcp", "servers"]`；`dsh` adapter 不使用且不能配置该字段。 |
-| `adapter` | 可选；`opencode` 或 `dsh` | 省略时按 CCG 的标准 MCP 结构直接写入。`opencode` 只支持 `json`；`dsh` 只支持 `yaml`，会把服务转换为 `@deepseek-ai/dsh-mcp-client` Cordis 条目。 |
+| `adapter` | 可选；`opencode` 或 `dsh` | 省略时按 CCG 的标准 MCP 结构直接写入。`opencode` 支持 `json` 和 `jsonc`；`dsh` 只支持 `yaml`，会把服务转换为 `@deepseek-ai/dsh-mcp-client` Cordis 条目。 |
 
 ### `sessions`
 
@@ -353,8 +353,8 @@ Plugin adapter 是已经编译进 CCG 的插件生命周期实现，不能由模
 ```json
 "mcp": {
   "enabled": true,
-  "file": "../.claude.json",
-  "format": "json",
+  "file": "~/.claude.json",
+  "format": "jsonc",
   "servers_path": ["mcpServers"]
 }
 ```
@@ -365,7 +365,7 @@ Plugin adapter 是已经编译进 CCG 的插件生命周期实现，不能由模
 - operation 用 `{profile.relative_path}` 指向该文件。
 - 启动参数用 `{profile.absolute_path}` 得到最终绝对路径。
 
-Claude Code 的 `config_dir` 是 `~/.claude`，因此 MCP 的 `../.claude.json` 最终指向 `~/.claude.json`。这说明 `file` 不必位于 `config_dir` 内部。
+Claude Code 的 MCP 位于 `~/.claude.json`（与 `config_dir` `~/.claude` 独立），这说明 `file` 不必位于 `config_dir` 内部。
 
 ### Codex：TOML 嵌套字段与不同类型的固定值
 
@@ -433,7 +433,7 @@ Codex 的官方凭证直接替换整个文件：
   "id": "set-anthropic-endpoint",
   "op": "set",
   "file": "opencode.json",
-  "format": "json",
+  "format": "jsonc",
   "path": ["providers", "anthropic", "settings", "baseURL"],
   "value": "{target.endpoint}/v1"
 }
@@ -443,13 +443,29 @@ Codex 的官方凭证直接替换整个文件：
 "mcp": {
   "enabled": true,
   "file": "opencode.json",
-  "format": "json",
+  "format": "jsonc",
   "adapter": "opencode",
   "servers_path": ["mcp", "servers"]
 }
 ```
 
-`protocols` 可以包含多个值。`{target.endpoint}` 可以作为字符串的一部分使用，因此 Anthropic 地址会额外带上 `/v1`。OpenCode V2 的 provider 位于 `providers.<id>.settings`，MCP 位于 `mcp.servers`；模板只支持 V2 结构。OpenCode 的 MCP 元素结构与标准结构不同，所以声明 `adapter: "opencode"`；该 adapter 只能配合 `json`。
+```json
+"official_login": {
+  "enabled": true,
+  "operations": [
+    {
+      "id": "replace-opencode-auth",
+      "op": "replace_file",
+      "file": "~/.local/share/opencode/auth.json",
+      "format": "json",
+      "private": true,
+      "content_from": { "file_id": "opencode_auth" }
+    }
+  ]
+}
+```
+
+`protocols` 可以包含多个值。`{target.endpoint}` 可以作为字符串的一部分使用，因此 Anthropic 地址会额外带上 `/v1`。OpenCode V2 的 provider 位于 `providers.<id>.settings`，MCP 位于 `mcp.servers`；模板只支持 V2 结构。OpenCode 的 MCP 元素结构与标准结构不同，所以声明 `adapter: "opencode"`；该 adapter 支持 `json` 和 `jsonc`。`official_login` 直接以私有文件权限托管 `~/.local/share/opencode/auth.json`。
 
 OpenCode V2 的会话存放在 `opencode.db` 的 `session_v2` / `session_message` 表；CCG 只读取 V2 结构，旧版 `session` / `message` / `part` 表需要先由 OpenCode 完成 V1 → V2 迁移。
 

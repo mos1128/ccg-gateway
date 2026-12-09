@@ -3,8 +3,8 @@
   "id": "codex",
   "sort_order": 20,
   "name": "Codex",
-  "remark": "Codex 和 ChatGPT 桌面端共享配置",
-  "remark_en": "Codex and the ChatGPT desktop app share configuration.",
+  "remark": "Codex 和 ChatGPT 桌面端共享配置；若 config.toml 中设置了 cli_auth_credentials_store = \"keyring\"，需改为 \"file\" 后 auth.json 切换才生效。",
+  "remark_en": "Codex and the ChatGPT desktop app share configuration. If cli_auth_credentials_store = \"keyring\" is set in config.toml, switch it to \"file\" for auth.json switching to take effect.",
   "icon": {
     "view_box": "0 0 24 24",
     "paths": [
@@ -15,6 +15,7 @@
     ]
   },
   "config_dir": "~/.codex",
+  "config_dir_env": "CODEX_HOME",
   "user_agent": ["codex-tui", "codex_cli_rs", "codex"],
   "protocols": ["openai_responses"],
   "features": {
@@ -141,13 +142,14 @@
           "id": "replace-codex-auth",
           "op": "replace_file",
           "file": "auth.json",
+          "private": true,
           "content_from": { "file_id": "codex_auth" }
         }
       ]
     },
     "model_mapping": { "enabled": true },
     "token_usage": { "enabled": true },
-    "skills": { "enabled": true, "directory": "../.agents/skills" },
+    "skills": { "enabled": true, "directory": "~/.agents/skills" },
     "mcp": {
       "enabled": true,
       "file": "config.toml",

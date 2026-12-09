@@ -24,6 +24,7 @@
     ]
   },
   "config_dir": "~/.config/opencode",
+  "config_dir_env": "OPENCODE_CONFIG_DIR",
   "user_agent": ["opencode"],
   "protocols": ["openai_responses", "anthropic_messages", "openai_chat"],
   "features": {
@@ -34,7 +35,7 @@
           "id": "set-schema",
           "op": "set",
           "file": "opencode.json",
-          "format": "json",
+          "format": "jsonc",
           "path": ["$schema"],
           "value": "https://opencode.ai/config.json"
         },
@@ -42,7 +43,7 @@
           "id": "set-anthropic-endpoint",
           "op": "set",
           "file": "opencode.json",
-          "format": "json",
+          "format": "jsonc",
           "path": ["providers", "anthropic", "settings", "baseURL"],
           "value": "{target.endpoint}/v1"
         },
@@ -50,7 +51,7 @@
           "id": "set-anthropic-token",
           "op": "set",
           "file": "opencode.json",
-          "format": "json",
+          "format": "jsonc",
           "path": ["providers", "anthropic", "settings", "apiKey"],
           "value": "{target.token}"
         },
@@ -58,7 +59,7 @@
           "id": "set-openai-endpoint",
           "op": "set",
           "file": "opencode.json",
-          "format": "json",
+          "format": "jsonc",
           "path": ["providers", "openai", "settings", "baseURL"],
           "value": "{target.endpoint}"
         },
@@ -66,7 +67,7 @@
           "id": "set-openai-token",
           "op": "set",
           "file": "opencode.json",
-          "format": "json",
+          "format": "jsonc",
           "path": ["providers", "openai", "settings", "apiKey"],
           "value": "{target.token}"
         }
@@ -75,17 +76,29 @@
     "global_preset": {
       "enabled": true,
       "file": "opencode.json",
-      "format": "json"
+      "format": "jsonc"
     },
     "profiles": { "enabled": false },
-    "official_login": { "enabled": false },
+    "official_login": {
+      "enabled": true,
+      "operations": [
+        {
+          "id": "replace-opencode-auth",
+          "op": "replace_file",
+          "file": "~/.local/share/opencode/auth.json",
+          "format": "json",
+          "private": true,
+          "content_from": { "file_id": "opencode_auth" }
+        }
+      ]
+    },
     "model_mapping": { "enabled": true },
     "token_usage": { "enabled": true },
     "skills": { "enabled": true, "directory": "skills" },
     "mcp": {
       "enabled": true,
       "file": "opencode.json",
-      "format": "json",
+      "format": "jsonc",
       "adapter": "opencode",
       "servers_path": ["mcp", "servers"]
     },
