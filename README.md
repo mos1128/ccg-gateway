@@ -79,7 +79,7 @@ CCG Gateway 是一款面向 Claude Code、Codex、OpenCode、Kimi Code、ZCode�
 
 - 用户模板可以新增 Agent，也可以使用相同 `id` 覆盖内置模板。
 - 用户模板默认放在 `~/.ccg-gateway/agent-definitions/{id}.json`，修改后需要重启软件。字段定义、可用值和完整示例见 [Agent 模板开发指南](agent-template-guide.md)。
-- OpenCode 模板只支持 V2 配置结构；V1 用户请升级 OpenCode 或使用用户模板。
+- OpenCode 模板支持 V2 配置结构（含 `openai` / `anthropic` / `google` 路由）；V1 用户请升级 OpenCode 或使用用户模板。Pi、OMP 与 DeepSeek Harness 亦同步支持 Gemini（`google`）路由，Kimi Code 已预置网关模型免手工执行 `/provider`。
 - ZCode 写入桌面端 `v2/config.json`；应用前请关闭 ZCode 桌面端，避免其内存状态回写覆盖配置。
 
 ### 中转服务商
@@ -100,7 +100,7 @@ CCG Gateway 是一款面向 Claude Code、Codex、OpenCode、Kimi Code、ZCode�
 
 ### 官方账号
 
-- 支持多个账号的凭证配置，支持一键读取已登录信息；Claude Code 使用 `~/.claude/.credentials.json`，Pi 使用 `~/.pi/agent/auth.json`。
+- 支持多个账号的凭证配置，支持一键读取已登录信息；Claude Code 使用 `~/.claude/.credentials.json`，OpenCode V2 使用 `{data_dir}/opencode/auth.json`（Windows 为 `%LOCALAPPDATA%\opencode\auth.json`，macOS/Linux 为 `~/.local/share/opencode/auth.json`），Pi 使用 `~/.pi/agent/auth.json`。
 - DeepSeek Harness 可读取桌面版 / CLI 共用的 `~/.dsh/.credentials.yaml`，只保存官方账号授权记录，切换时保留网关密钥、浏览器会话及设备标识。默认跟随 CCG 进程的 `DSH_HOME`，CCG 自定义配置目录优先。
 - 新版 DSH 的网关配置和全局预设写入各 profile 的 `profiles/<name>/cordis.patch.yml`（同时覆盖 `desktop`、`web`，升级时迁移并清理根目录旧管理块），接管原生 DeepSeek 路由和 `llm-pi-ai` 的 openai / anthropic / google（Gemini）路由，密钥写入 `refs.CCG_GATEWAY_API_KEY`；写入时自动保留管理块外的非受管服务商，覆盖模式保留其他凭证、MCP 和用户补丁。切换模式时清理旧版迁移留下的 CCG 路由字段。
 - 支持拖拽快速切换当前使用的账号凭证。
@@ -126,7 +126,7 @@ CCG Gateway 是一款面向 Claude Code、Codex、OpenCode、Kimi Code、ZCode�
 
 - MCP：一次配置，多 Agent 启用 / 停用，特殊 Agent 会自动转换格式。
 - 提示词：一次配置，多 Agent 启用 / 停用。
-- Skill：支持添加远程 Git 仓库或本地目录作为技能仓库，浏览并安装其中的技能，提供收藏、重装、卸载与失效标记。
+- Skill：支持添加远程 Git 仓库或本地目录作为技能仓库，浏览并安装其中的技能，提供收藏、重装、卸载与失效标记；Codex、OpenCode、Pi、OMP 与 DeepSeek Harness 共用公共目录 `~/.agents/skills`。
 - 插件：输入 Git 仓库地址即可直接安装 DeepSeek Harness 插件，提供更新与卸载。
 
 ### 外观与体验

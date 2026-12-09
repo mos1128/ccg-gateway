@@ -78,7 +78,7 @@ This project was initiated based on the author's actual needs to solve various p
 
 - User templates can add new Agents or override built-in templates by using the same `id`.
 - User templates are stored in `~/.ccg-gateway/agent-definitions/{id}.json` by default and require an application restart after changes. See the [Agent Template Development Guide](agent-template-guide.md) for field definitions, allowed values, and complete examples.
-- The OpenCode template supports the V2 configuration layout only; V1 users should upgrade OpenCode or use a user template.
+- The OpenCode template supports the V2 configuration layout (covering `openai` / `anthropic` / `google` routes); V1 users should upgrade OpenCode or use a user template. Pi, OMP, and DeepSeek Harness also route Gemini (`google`) natively, and Kimi Code preconfigures gateway models without requiring manual `/provider` setup.
 - ZCode writes the desktop `v2/config.json`; close the ZCode desktop app before applying to avoid its in-memory state overwriting the config.
 
 ### Relay Providers
@@ -99,7 +99,7 @@ This project was initiated based on the author's actual needs to solve various p
 
 ### Official Accounts
 
-- Supports credential configuration for multiple accounts, with one-click import of already logged-in credentials; Claude Code uses `~/.claude/.credentials.json` and Pi uses `~/.pi/agent/auth.json`.
+- Supports credential configuration for multiple accounts, with one-click import of already logged-in credentials; Claude Code uses `~/.claude/.credentials.json`, OpenCode V2 uses `{data_dir}/opencode/auth.json` (`%LOCALAPPDATA%\opencode\auth.json` on Windows, `~/.local/share/opencode/auth.json` on macOS/Linux), and Pi uses `~/.pi/agent/auth.json`.
 - DeepSeek Harness imports only the account grant from `~/.dsh/.credentials.yaml`, shared by Desktop and CLI. Switching accounts preserves gateway keys, browser sessions, and device identity. The default directory follows the CCG process's `DSH_HOME`; an explicit CCG directory takes precedence.
 - Current DSH gateway settings and presets are written to each profile's `profiles/<name>/cordis.patch.yml` (including `desktop` and `web`; the legacy home block is migrated out), taking over the native DeepSeek route and the llm-pi-ai openai / anthropic / google (Gemini) routes, with keys in `refs.CCG_GATEWAY_API_KEY`. Unmanaged providers outside the managed block are preserved during apply; overwrite mode preserves other credentials, MCP entries, and user patches. Mode changes clear CCG route fields left by the legacy settings migration.
 - Supports drag-and-drop to quickly switch the currently active account credentials.
@@ -125,7 +125,7 @@ This project was initiated based on the author's actual needs to solve various p
 
 - MCP: Configure once, enable/disable across multiple Agents; special Agents get the format converted automatically.
 - Prompts: Configure once, enable/disable across multiple Agents.
-- Skills: add a remote Git repository or local directory as a skill repo, browse and install skills from it, with favorites, reinstall, uninstall, and a stale marker.
+- Skills: add a remote Git repository or local directory as a skill repo, browse and install skills from it, with favorites, reinstall, uninstall, and a stale marker; Codex, OpenCode, Pi, OMP, and DeepSeek Harness share `~/.agents/skills`.
 - Plugins: install DeepSeek Harness plugins directly from a Git repository URL, with update and uninstall.
 
 ### Appearance & Experience
