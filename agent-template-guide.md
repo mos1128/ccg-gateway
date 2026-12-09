@@ -145,7 +145,7 @@ Agent 模板是一个声明式 JSON 文件，用来告诉 CCG Gateway：如何�
 | `path` | 至少包含一个非空字符串的数组 | 目标字段路径，例如 `["env", "API_KEY"]`。`env` 格式必须且只能有一个元素。 |
 | `value` | 字符串、布尔值、数字、数组或对象 | `op: "set"` 时必填，`op: "remove"` 时禁止出现。字符串中可以使用占位符。 |
 
-`path` 按层级定位字段。例如 `["provider", "openai", "apiKey"]` 表示 JSON/TOML 中的 `provider.openai.apiKey`；对于 `json` 格式，还支持在数组层使用 `"@<field>=<value>"` 选择器按对象字段匹配数组元素（例如 `["config", "providerConfigRules", "providerRules", "@providerId=ccg-openai", "baseUrl"]`，写入时按 `field = value` 查找或追加对象，移除到只剩选择键时自动清理该元素与空数组）；对于 `env`，`["API_KEY"]` 表示环境变量 `API_KEY`。
+`path` 按层级定位字段。例如 `["provider", "openai", "apiKey"]` 表示 JSON/TOML 中的 `provider.openai.apiKey`；对于 `env`，`["API_KEY"]` 表示环境变量 `API_KEY`。
 
 `cordis_yaml` 的 `path` 至少包含两项：首项是 Cordis 条目的 `id`，其余项定位该条目的 `config` 字段。例如 `["llm-pi-ai", "providers", "openai", "baseURL"]` 写为 `- id: llm-pi-ai` 下的 `config.providers.openai.baseURL`。只修改 `CCG Gateway Cordis Config` 标记块，覆盖模式也保留块外的 MCP、用户补丁、注释和 `!!js` 原文；关闭时仅移除仍匹配的受管字段，空管理块被删除。
 
@@ -515,7 +515,7 @@ DSH 的会话位于 `<config_dir>/sessions/--<cwd>--/<session-id>/session.vN.jso
 
 `value` 会保留 JSON 类型，布尔值和数字不要写成字符串。`path` 和 `servers_path` 都可以有任意合理深度；`servers_path: ["mcp", "servers"]` 表示 MCP 集合位于 `mcp.servers`。
 
-写入前应先关闭 ZCode 桌面端，避免其内存状态回写覆盖 `v2/config.json`。ZCode 适配同时维护桌面端的 `v2/config.json` 与 CLI/TUI 的 `v2/provider_config.json`（使用 `@providerId=...` 数组选择器合并 `ccg-openai` / `ccg-anthropic` 规则并保留用户已有规则）。
+写入前应先关闭 ZCode 桌面端，避免其内存状态回写覆盖 `v2/config.json`。ZCode 适配只覆盖桌面端，不写入 CLI/TUI 的 `v2/provider_config.json`。
 
 ## 5. 使用前检查
 
