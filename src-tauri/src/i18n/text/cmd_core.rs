@@ -327,6 +327,22 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
             Lang::Zh => "DeepSeek Harness 会话管理为只读，不支持删除项目",
             Lang::En => "DeepSeek Harness session management is read-only; deleting projects is not supported",
         },
+        "err.session.antigravity_readonly_session" => match lang {
+            Lang::Zh => "Antigravity 会话管理为只读，不支持删除会话",
+            Lang::En => "Antigravity session management is read-only; deleting sessions is not supported",
+        },
+        "err.session.antigravity_readonly_project" => match lang {
+            Lang::Zh => "Antigravity 会话管理为只读，不支持删除项目",
+            Lang::En => "Antigravity session management is read-only; deleting projects is not supported",
+        },
+        "err.session.antigravity_db_open_failed" => match lang {
+            Lang::Zh => "打开 Antigravity 会话数据库失败: {}",
+            Lang::En => "Failed to open Antigravity session database: {}",
+        },
+        "err.session.antigravity_query_failed" => match lang {
+            Lang::Zh => "查询 Antigravity 会话失败: {}",
+            Lang::En => "Failed to query Antigravity sessions: {}",
+        },
         "err.session.opencode_readonly_session" => match lang {
             Lang::Zh => "OpenCode 会话管理为只读，不支持删除会话",
             Lang::En => "OpenCode session management is read-only; deleting sessions is not supported",

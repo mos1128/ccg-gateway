@@ -2042,6 +2042,7 @@ async fn session_adapter(db: &SqlitePool, agent_id: &str) -> Result<String> {
             | "pi"
             | "omp"
             | "dsh"
+            | "antigravity"
     ) {
         return Err(crate::tr!("err.session.adapter_unsupported", adapter));
     }
@@ -4918,6 +4919,776 @@ fn get_dsh_messages(
     Ok(messages)
 }
 
+// ==================== Antigravity 会话适配 ====================
+//
+// Antigravity 数据布局（默认 ~/.gemini/）：
+//   antigravity/conversation_summaries.db        # 会话索引（App / IDE）
+//   antigravity-cli/conversation_summaries.db    # 会话索引（CLI，可选）
+//   config/projects/<project_id>.json            # 项目名称与工作目录元数据
+//   <app_data_dir>/brain/<id>/.system_generated/logs/
+//     transcript_full.jsonl                      # 完整会话日志（优先）
+//     transcript.jsonl                           # 精简会话日志（回退）
+
+const ANTIGRAVITY_UNASSIGNED_PROJECT: &str = "_unassigned";
+
+#[derive(Debug, Clone)]
+struct AntigravitySummaryRow {
+    conversation_id: String,
+    title: String,
+    preview: String,
+    last_modified: f64,
+    workspace_uris: String,
+    project_id: String,
+    app_dir: std::path::PathBuf,
+}
+
+fn antigravity_summary_dbs(
+    base_dir: &std::path::Path,
+) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    let candidates = [
+        base_dir.join("antigravity"),
+        base_dir.join("antigravity-cli"),
+        base_dir.to_path_buf(),
+    ];
+    let mut result = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for app_dir in candidates {
+        let db_path = app_dir.join("conversation_summaries.db");
+        if db_path.is_file() && seen.insert(db_path.clone()) {
+            result.push((app_dir, db_path));
+        }
+    }
+    result
+}
+
+fn antigravity_decode_file_uri(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut path = if let Some(rest) = trimmed.strip_prefix("file://") {
+        let decoded = urlencoding::decode(rest)
+            .map(|value| value.into_owned())
+            .unwrap_or_else(|_| rest.to_string());
+        let bytes = decoded.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            decoded[1..].to_string()
+        } else {
+            decoded
+        }
+    } else {
+        trimmed.to_string()
+    };
+
+    while path.len() > 1 && (path.ends_with('/') || path.ends_with('\\')) {
+        if path.len() == 3 && path.as_bytes()[1] == b':' {
+            break;
+        }
+        path.pop();
+    }
+    let trimmed = path.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn antigravity_first_workspace_path(workspace_uris: &str) -> Option<String> {
+    let uris = serde_json::from_str::<Vec<String>>(workspace_uris).ok()?;
+    uris.into_iter()
+        .find_map(|uri| antigravity_decode_file_uri(&uri))
+}
+
+fn antigravity_parse_timestamp_f64(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let parsed = chrono::DateTime::parse_from_rfc3339(s).ok().or_else(|| {
+        let bytes = s.as_bytes();
+        if bytes.len() >= 19 && bytes[10] == b' ' {
+            let mut normalized = s.to_string();
+            normalized.replace_range(10..11, "T");
+            chrono::DateTime::parse_from_rfc3339(&normalized).ok()
+        } else {
+            None
+        }
+    });
+    if let Some(dt) = parsed {
+        return Some(dt.timestamp() as f64 + dt.timestamp_subsec_nanos() as f64 / 1_000_000_000.0);
+    }
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f") {
+        let dt = naive.and_utc();
+        return Some(dt.timestamp() as f64 + dt.timestamp_subsec_nanos() as f64 / 1_000_000_000.0);
+    }
+    None
+}
+
+fn antigravity_parse_timestamp_i64(raw: &str) -> Option<i64> {
+    antigravity_parse_timestamp_f64(raw).map(|value| value.floor() as i64)
+}
+
+fn antigravity_is_safe_id(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty()
+        && trimmed != "."
+        && trimmed != ".."
+        && !trimmed.contains('/')
+        && !trimmed.contains('\\')
+}
+
+fn antigravity_resolve_app_dir(
+    base_dir: &std::path::Path,
+    fallback_app_dir: &std::path::Path,
+    app_data_dir: &str,
+) -> std::path::PathBuf {
+    let trimmed = app_data_dir.trim();
+    if trimmed.is_empty() {
+        return fallback_app_dir.to_path_buf();
+    }
+    let candidate = std::path::Path::new(trimmed);
+    if candidate.is_absolute() && candidate.is_dir() {
+        return candidate.to_path_buf();
+    }
+    if antigravity_is_safe_id(trimmed) {
+        let joined = base_dir.join(trimmed);
+        if joined.is_dir() {
+            return joined;
+        }
+    }
+    fallback_app_dir.to_path_buf()
+}
+
+fn antigravity_transcript_file(
+    app_dir: &std::path::Path,
+    conversation_id: &str,
+) -> Option<std::path::PathBuf> {
+    if !antigravity_is_safe_id(conversation_id) {
+        return None;
+    }
+    let logs_dir = app_dir
+        .join("brain")
+        .join(conversation_id)
+        .join(".system_generated")
+        .join("logs");
+    let full = logs_dir.join("transcript_full.jsonl");
+    if full.is_file() {
+        return Some(full);
+    }
+    let compact = logs_dir.join("transcript.jsonl");
+    if compact.is_file() {
+        return Some(compact);
+    }
+    None
+}
+
+fn antigravity_conversation_size(app_dir: &std::path::Path, conversation_id: &str) -> i64 {
+    if let Some(file) = antigravity_transcript_file(app_dir, conversation_id) {
+        if let Ok(meta) = file.metadata() {
+            return meta.len() as i64;
+        }
+    }
+    if antigravity_is_safe_id(conversation_id) {
+        let db_file = app_dir
+            .join("conversations")
+            .join(format!("{}.db", conversation_id));
+        if let Ok(meta) = db_file.metadata() {
+            return meta.len() as i64;
+        }
+    }
+    0
+}
+
+fn antigravity_load_project_meta(
+    base_dir: &std::path::Path,
+    project_id: &str,
+) -> Option<(Option<String>, Option<String>)> {
+    if !antigravity_is_safe_id(project_id) {
+        return None;
+    }
+    let mut candidates = vec![base_dir
+        .join("config")
+        .join("projects")
+        .join(format!("{}.json", project_id))];
+    if let Some(parent) = base_dir.parent() {
+        candidates.push(
+            parent
+                .join("config")
+                .join("projects")
+                .join(format!("{}.json", project_id)),
+        );
+    }
+    let path = candidates.into_iter().find(|path| path.is_file())?;
+    let content = std::fs::read_to_string(path).ok()?;
+    let value = serde_json::from_str::<serde_json::Value>(&content).ok()?;
+    let name = value
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let folder_path = value
+        .get("projectResources")
+        .and_then(|resources| resources.get("resources"))
+        .and_then(|items| items.as_array())
+        .and_then(|items| {
+            items.iter().find_map(|item| {
+                item.get("folderUri")
+                    .or_else(|| item.get("gitFolder").and_then(|git| git.get("folderUri")))
+                    .and_then(|uri| uri.as_str())
+                    .and_then(antigravity_decode_file_uri)
+            })
+        });
+    Some((name, folder_path))
+}
+
+fn antigravity_project_key(row: &AntigravitySummaryRow) -> String {
+    let project_id = row.project_id.trim();
+    if !project_id.is_empty() {
+        return project_id.to_string();
+    }
+    if let Some(workspace) = antigravity_first_workspace_path(&row.workspace_uris) {
+        return workspace;
+    }
+    ANTIGRAVITY_UNASSIGNED_PROJECT.to_string()
+}
+
+async fn antigravity_load_summaries(
+    base_dir: &std::path::Path,
+) -> Result<Vec<AntigravitySummaryRow>> {
+    let dbs = antigravity_summary_dbs(base_dir);
+    let mut by_id: std::collections::HashMap<String, AntigravitySummaryRow> =
+        std::collections::HashMap::new();
+
+    for (fallback_app_dir, db_path) in dbs {
+        let options = SqliteConnectOptions::new()
+            .filename(&db_path)
+            .read_only(true)
+            .create_if_missing(false);
+        let mut connection = SqliteConnection::connect_with(&options)
+            .await
+            .map_err(|error| crate::tr!("err.session.antigravity_db_open_failed", error))?;
+
+        let has_table = sqlx::query_scalar::<_, String>(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'conversation_summaries'",
+        )
+        .fetch_optional(&mut connection)
+        .await
+        .map_err(|error| crate::tr!("err.session.antigravity_query_failed", error))?;
+        if has_table.is_none() {
+            continue;
+        }
+
+        let columns: std::collections::HashSet<String> = sqlx::query_as::<_, (i64, String)>(
+            "SELECT cid, name FROM pragma_table_info('conversation_summaries')",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .map_err(|error| crate::tr!("err.session.antigravity_query_failed", error))?
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+
+        let parent_filter = if columns.contains("parent_conversation_id") {
+            "WHERE TRIM(COALESCE(parent_conversation_id, '')) = ''"
+        } else {
+            ""
+        };
+        let app_data_col = if columns.contains("app_data_dir") {
+            "COALESCE(app_data_dir, '')"
+        } else {
+            "''"
+        };
+        let project_col = if columns.contains("project_id") {
+            "COALESCE(project_id, '')"
+        } else {
+            "''"
+        };
+        let workspace_col = if columns.contains("workspace_uris") {
+            "COALESCE(workspace_uris, '')"
+        } else {
+            "''"
+        };
+
+        let sql = format!(
+            "SELECT conversation_id, COALESCE(title, ''), COALESCE(preview, ''), COALESCE(CAST(last_modified_time AS TEXT), ''), {workspace_col}, {project_col}, {app_data_col} FROM conversation_summaries {parent_filter}"
+        );
+        let rows =
+            sqlx::query_as::<_, (String, String, String, String, String, String, String)>(&sql)
+                .fetch_all(&mut connection)
+                .await
+                .map_err(|error| crate::tr!("err.session.antigravity_query_failed", error))?;
+
+        for (
+            conversation_id,
+            title,
+            preview,
+            last_modified_raw,
+            workspace_uris,
+            project_id,
+            app_data_dir,
+        ) in rows
+        {
+            if !antigravity_is_safe_id(&conversation_id) {
+                continue;
+            }
+            let app_dir = antigravity_resolve_app_dir(base_dir, &fallback_app_dir, &app_data_dir);
+            let mut last_modified =
+                antigravity_parse_timestamp_f64(&last_modified_raw).unwrap_or(0.0);
+            if last_modified <= 0.0 {
+                if let Some(file) = antigravity_transcript_file(&app_dir, &conversation_id) {
+                    last_modified = file
+                        .metadata()
+                        .ok()
+                        .and_then(|meta| meta.modified().ok())
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|duration| duration.as_secs_f64())
+                        .unwrap_or(0.0);
+                }
+            }
+            let entry = AntigravitySummaryRow {
+                conversation_id: conversation_id.clone(),
+                title,
+                preview,
+                last_modified,
+                workspace_uris,
+                project_id,
+                app_dir,
+            };
+            match by_id.get(&conversation_id) {
+                Some(existing) if existing.last_modified >= entry.last_modified => {}
+                _ => {
+                    by_id.insert(conversation_id, entry);
+                }
+            }
+        }
+    }
+
+    Ok(by_id.into_values().collect())
+}
+
+async fn get_antigravity_projects(
+    base_dir: &std::path::Path,
+    page: i64,
+    page_size: i64,
+) -> Result<PaginatedProjects> {
+    let summaries = antigravity_load_summaries(base_dir).await?;
+    let mut grouped: std::collections::HashMap<String, Vec<AntigravitySummaryRow>> =
+        std::collections::HashMap::new();
+    for row in summaries {
+        grouped
+            .entry(antigravity_project_key(&row))
+            .or_default()
+            .push(row);
+    }
+
+    let mut projects = Vec::with_capacity(grouped.len());
+    for (project_key, rows) in grouped {
+        let session_count = rows.len() as i64;
+        let mut total_size = 0i64;
+        let mut last_modified = 0f64;
+        let mut workspace_path: Option<String> = None;
+
+        for row in &rows {
+            total_size += antigravity_conversation_size(&row.app_dir, &row.conversation_id);
+            if row.last_modified > last_modified {
+                last_modified = row.last_modified;
+            }
+            if workspace_path.is_none() {
+                workspace_path = antigravity_first_workspace_path(&row.workspace_uris);
+            }
+        }
+
+        let (meta_name, meta_folder) = if project_key != ANTIGRAVITY_UNASSIGNED_PROJECT {
+            antigravity_load_project_meta(base_dir, &project_key).unwrap_or((None, None))
+        } else {
+            (None, None)
+        };
+        let resolved_path = workspace_path.or(meta_folder);
+        let full_path = resolved_path
+            .clone()
+            .or_else(|| meta_name.clone())
+            .unwrap_or_else(|| project_key.clone());
+        let display_name = meta_name
+            .or(resolved_path)
+            .unwrap_or_else(|| project_key.clone());
+
+        projects.push(ProjectInfo {
+            name: project_key,
+            display_name,
+            full_path,
+            session_count,
+            total_size,
+            last_modified,
+        });
+    }
+
+    projects.sort_by(|a, b| {
+        b.last_modified
+            .partial_cmp(&a.last_modified)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let total = projects.len() as i64;
+    let start = ((page - 1) * page_size) as usize;
+    let items = projects
+        .into_iter()
+        .skip(start)
+        .take(page_size as usize)
+        .collect();
+    Ok(PaginatedProjects {
+        items,
+        total,
+        page,
+        page_size,
+    })
+}
+
+async fn get_antigravity_sessions(
+    base_dir: &std::path::Path,
+    project_name: &str,
+    page: i64,
+    page_size: i64,
+) -> Result<PaginatedSessions> {
+    let summaries = antigravity_load_summaries(base_dir).await?;
+    let mut sessions = Vec::new();
+
+    for row in summaries {
+        if antigravity_project_key(&row) != project_name {
+            continue;
+        }
+        let size = antigravity_conversation_size(&row.app_dir, &row.conversation_id);
+        let title = row.title.trim();
+        let preview = row.preview.trim();
+        let label = if !title.is_empty() {
+            title.to_string()
+        } else if !preview.is_empty() {
+            preview.to_string()
+        } else {
+            String::new()
+        };
+        let first_message: String = label.chars().take(200).collect();
+        sessions.push(SessionInfo {
+            session_id: row.conversation_id,
+            size,
+            mtime: row.last_modified,
+            first_message: first_message.clone(),
+            git_branch: String::new(),
+            summary: first_message,
+        });
+    }
+
+    sessions.sort_by(|a, b| {
+        b.mtime
+            .partial_cmp(&a.mtime)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
+    let total = sessions.len() as i64;
+    let start = ((page - 1) * page_size) as usize;
+    let items = sessions
+        .into_iter()
+        .skip(start)
+        .take(page_size as usize)
+        .collect();
+    Ok(PaginatedSessions {
+        items,
+        total,
+        page,
+        page_size,
+    })
+}
+
+fn antigravity_extract_user_request(content: &str) -> String {
+    let trimmed = content.trim();
+    if let Some(start) = trimmed.find("<USER_REQUEST>") {
+        let after_start = &trimmed[start + "<USER_REQUEST>".len()..];
+        if let Some(end) = after_start.find("</USER_REQUEST>") {
+            let inner = after_start[..end].trim();
+            if !inner.is_empty() {
+                return inner.to_string();
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+fn antigravity_strip_generic_timestamps(content: &str) -> String {
+    let mut lines = content.lines().peekable();
+    while let Some(line) = lines.peek() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Created At:") || trimmed.starts_with("Completed At:") {
+            lines.next();
+        } else {
+            break;
+        }
+    }
+    lines.collect::<Vec<_>>().join("\n").trim().to_string()
+}
+
+fn antigravity_media_tags(value: &serde_json::Value) -> Vec<String> {
+    let Some(items) = value.get("media").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut tags = Vec::new();
+    for item in items {
+        let mime = item
+            .get("mime_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let Some(uri) = item.get("uri").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let is_image = mime.starts_with("image/")
+            || [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+                .iter()
+                .any(|ext| uri.to_ascii_lowercase().ends_with(ext));
+        if !is_image {
+            continue;
+        }
+        if let Some(path) = antigravity_decode_file_uri(uri) {
+            let escaped = path.replace('"', "&quot;");
+            tags.push(format!("<image path=\"{}\" />", escaped));
+        }
+    }
+    tags
+}
+
+fn antigravity_normalize_tool_args(args: &serde_json::Value) -> String {
+    let normalized = match args {
+        serde_json::Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (key, value) in map {
+                let unwrapped = match value {
+                    serde_json::Value::String(raw) => serde_json::from_str::<serde_json::Value>(raw)
+                        .unwrap_or_else(|_| serde_json::Value::String(raw.clone())),
+                    other => other.clone(),
+                };
+                out.insert(key.clone(), unwrapped);
+            }
+            serde_json::Value::Object(out)
+        }
+        other => other.clone(),
+    };
+    serde_json::to_string_pretty(&normalized).unwrap_or_else(|_| "{}".to_string())
+}
+
+fn parse_antigravity_transcript(content: &str) -> Vec<SessionMessage> {
+    let mut messages = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        let source = value.get("source").and_then(|v| v.as_str()).unwrap_or("");
+        let kind = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let timestamp = value
+            .get("created_at")
+            .and_then(|v| v.as_str())
+            .and_then(antigravity_parse_timestamp_i64);
+
+        match kind {
+            "USER_INPUT" => {
+                let mut parts = Vec::new();
+                if let Some(raw) = value.get("content").and_then(|v| v.as_str()) {
+                    let text = antigravity_extract_user_request(raw);
+                    if !text.is_empty() {
+                        parts.push(text);
+                    }
+                }
+                parts.extend(antigravity_media_tags(&value));
+                let body = parts.join("\n\n");
+                if !body.trim().is_empty() {
+                    let message = SessionMessage {
+                        role: "user".to_string(),
+                        content: body,
+                        timestamp,
+                    };
+                    messages.push(if source == "USER_EXPLICIT" {
+                        message
+                    } else {
+                        message.injected()
+                    });
+                }
+            }
+            "PLANNER_RESPONSE" => {
+                if let Some(thinking) = value
+                    .get("thinking")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                {
+                    messages.push(SessionMessage {
+                        role: "assistant".to_string(),
+                        content: crate::tr!("session.thinking", thinking),
+                        timestamp,
+                    });
+                }
+                if let Some(text) = value
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                {
+                    messages.push(SessionMessage {
+                        role: "assistant".to_string(),
+                        content: text.to_string(),
+                        timestamp,
+                    });
+                }
+                if let Some(tool_calls) = value.get("tool_calls").and_then(|v| v.as_array()) {
+                    for tool_call in tool_calls {
+                        let name = tool_call
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("unknown");
+                        let args = tool_call
+                            .get("args")
+                            .map(antigravity_normalize_tool_args)
+                            .unwrap_or_else(|| "{}".to_string());
+                        messages.push(SessionMessage {
+                            role: "assistant".to_string(),
+                            content: crate::tr!("session.tool_call", name, args),
+                            timestamp,
+                        });
+                    }
+                }
+                if let Some(error) = value
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                {
+                    messages.push(SessionMessage {
+                        role: "assistant".to_string(),
+                        content: error.to_string(),
+                        timestamp,
+                    });
+                }
+            }
+            "GENERIC" => {
+                let mut parts = Vec::new();
+                if let Some(raw) = value.get("content").and_then(|v| v.as_str()) {
+                    let stripped = antigravity_strip_generic_timestamps(raw);
+                    if !stripped.is_empty() {
+                        parts.push(stripped);
+                    }
+                }
+                if parts.is_empty() {
+                    if let Some(error) = value
+                        .get("error")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                    {
+                        parts.push(error.to_string());
+                    }
+                }
+                parts.extend(antigravity_media_tags(&value));
+                let body = parts.join("\n\n");
+                if !body.trim().is_empty() {
+                    let formatted = if body.contains("<image") || body.contains("![image](") {
+                        crate::tr!("session.tool_result_plain", body)
+                    } else {
+                        crate::tr!("session.tool_result", body)
+                    };
+                    messages.push(SessionMessage {
+                        role: "user".to_string(),
+                        content: formatted,
+                        timestamp,
+                    });
+                }
+            }
+            "SYSTEM_MESSAGE" | "CHECKPOINT" => {
+                if let Some(text) = value
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                {
+                    messages.push(
+                        SessionMessage {
+                            role: "user".to_string(),
+                            content: text.to_string(),
+                            timestamp,
+                        }
+                        .injected(),
+                    );
+                }
+            }
+            "ERROR_MESSAGE" => {
+                let text = value
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .or_else(|| {
+                        value
+                            .get("content")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|v| !v.is_empty())
+                    });
+                if let Some(text) = text {
+                    messages.push(
+                        SessionMessage {
+                            role: "assistant".to_string(),
+                            content: text.to_string(),
+                            timestamp,
+                        }
+                        .injected(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    messages
+}
+
+async fn get_antigravity_messages(
+    base_dir: &std::path::Path,
+    session_id: &str,
+) -> Result<Vec<SessionMessage>> {
+    if !antigravity_is_safe_id(session_id) {
+        return Err(crate::tr!("err.session.file_not_found", session_id));
+    }
+
+    let mut transcript = [
+        base_dir.join("antigravity"),
+        base_dir.join("antigravity-cli"),
+        base_dir.to_path_buf(),
+    ]
+    .into_iter()
+    .find_map(|dir| antigravity_transcript_file(&dir, session_id));
+
+    if transcript.is_none() {
+        if let Ok(summaries) = antigravity_load_summaries(base_dir).await {
+            if let Some(row) = summaries
+                .into_iter()
+                .find(|row| row.conversation_id == session_id)
+            {
+                transcript = antigravity_transcript_file(&row.app_dir, session_id);
+            }
+        }
+    }
+
+    let Some(file) = transcript else {
+        return Err(crate::tr!("err.session.file_not_found", session_id));
+    };
+    let session_id = session_id.to_string();
+    run_session_blocking(move || {
+        let content = std::fs::read_to_string(&file)
+            .map_err(|error| crate::tr!("err.session.read_failed", session_id, error))?;
+        Ok(parse_antigravity_transcript(&content))
+    })
+    .await
+}
+
 // Session commands
 #[tauri::command]
 pub async fn get_session_projects(
@@ -4929,6 +5700,11 @@ pub async fn get_session_projects(
     let page = page.unwrap_or(1).max(1);
     let page_size = page_size.unwrap_or(20).clamp(1, 100);
     let adapter = session_adapter(db.inner(), &cli_type).await?;
+
+    if adapter == "antigravity" {
+        let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
+        return get_antigravity_projects(&base_dir, page, page_size).await;
+    }
 
     if adapter == "dsh" {
         let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
@@ -5094,6 +5870,11 @@ pub async fn get_project_sessions(
     let page_size = page_size.unwrap_or(20).clamp(1, 100);
     let adapter = session_adapter(db.inner(), &cli_type).await?;
 
+    if adapter == "antigravity" {
+        let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
+        return get_antigravity_sessions(&base_dir, &project_name, page, page_size).await;
+    }
+
     if adapter == "dsh" {
         let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
         let project_name = project_name.clone();
@@ -5248,6 +6029,11 @@ pub async fn get_session_messages(
     session_id: String,
 ) -> Result<Vec<SessionMessage>> {
     let adapter = session_adapter(db.inner(), &cli_type).await?;
+    if adapter == "antigravity" {
+        let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
+        return get_antigravity_messages(&base_dir, &session_id).await;
+    }
+
     if adapter == "dsh" {
         let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
         let project_name = project_name.clone();
@@ -5321,6 +6107,10 @@ pub async fn delete_session(
     session_id: String,
 ) -> Result<()> {
     let adapter = session_adapter(db.inner(), &cli_type).await?;
+    if adapter == "antigravity" {
+        return Err(crate::tr!("err.session.antigravity_readonly_session"));
+    }
+
     if adapter == "dsh" {
         return Err(crate::tr!("err.session.dsh_readonly_session"));
     }
@@ -5445,6 +6235,10 @@ pub async fn delete_project(
     project_name: String,
 ) -> Result<()> {
     let adapter = session_adapter(db.inner(), &cli_type).await?;
+    if adapter == "antigravity" {
+        return Err(crate::tr!("err.session.antigravity_readonly_project"));
+    }
+
     if adapter == "dsh" {
         return Err(crate::tr!("err.session.dsh_readonly_project"));
     }
@@ -6129,6 +6923,156 @@ mod codex_session_tests {
         let only_injected = r##"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions\n\n<INSTRUCTIONS>rules</INSTRUCTIONS>"}]}}"##;
         std::fs::write(&path, only_injected).unwrap();
         assert!(codex_first_user_message(&path).starts_with("# AGENTS.md instructions"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod antigravity_session_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_file_uris_for_windows_and_unix() {
+        assert_eq!(
+            antigravity_decode_file_uri("file:///d%3A/my-develop/project/ccg-gateway/"),
+            Some("d:/my-develop/project/ccg-gateway".to_string())
+        );
+        assert_eq!(
+            antigravity_decode_file_uri("file:///Users/dev/my%20app/"),
+            Some("/Users/dev/my app".to_string())
+        );
+        assert_eq!(
+            antigravity_decode_file_uri("C:/Users/mos/shot.png"),
+            Some("C:/Users/mos/shot.png".to_string())
+        );
+    }
+
+    #[test]
+    fn parses_antigravity_timestamps() {
+        let space_ts = antigravity_parse_timestamp_i64("2026-11-20 22:11:03.6307115+00:00");
+        let rfc_ts = antigravity_parse_timestamp_i64("2026-11-20T22:11:03Z");
+        assert!(space_ts.is_some());
+        assert_eq!(space_ts, rfc_ts);
+    }
+
+    #[test]
+    fn parses_transcript_events_and_marks_injected() {
+        let content = concat!(
+            r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-09T11:13:30Z","content":"<USER_REQUEST>\nHello Antigravity\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>","media":[{"mime_type":"image/png","uri":"file:///C:/tmp/shot.png"}]}"#,
+            "\n",
+            r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-09T11:13:31Z","thinking":"Plan first","content":"Working on it","tool_calls":[{"name":"read_file","args":{"Path":"\"C:\\\\tmp\\\\a.txt\"","StartLine":"1"}}]}"#,
+            "\n",
+            r#"{"step_index":2,"source":"MODEL","type":"GENERIC","created_at":"2026-12-09T11:13:32Z","content":"Created At: 2026-12-09T19:13:32+08:00\nCompleted At: 2026-12-09T19:13:33+08:00\nfile body"}"#,
+            "\n",
+            r#"{"step_index":3,"source":"SYSTEM","type":"SYSTEM_MESSAGE","created_at":"2026-12-09T11:13:34Z","content":"internal notice"}"#,
+            "\n",
+            r#"{"step_index":4,"source":"SYSTEM","type":"ERROR_MESSAGE","created_at":"2026-12-09T11:13:35Z","error":"API error (attempt 1)"}"#,
+            "\n"
+        );
+        let messages = parse_antigravity_transcript(content);
+        assert_eq!(messages.len(), 7);
+        assert_eq!(messages[0].role, "user");
+        assert!(messages[0].content.contains("Hello Antigravity"));
+        assert!(!messages[0].content.contains("<ADDITIONAL_METADATA>"));
+        assert!(messages[0].content.contains("<image path=\"C:/tmp/shot.png\" />"));
+        assert_eq!(messages[1].role, "assistant");
+        assert!(messages[1].content.contains("Plan first"));
+        assert_eq!(messages[2].role, "assistant");
+        assert_eq!(messages[2].content, "Working on it");
+        assert_eq!(messages[3].role, "assistant");
+        assert!(messages[3].content.contains("read_file"));
+        assert!(messages[3].content.contains("\"StartLine\": 1"));
+        assert_eq!(messages[4].role, "user");
+        assert!(messages[4].content.contains("file body"));
+        assert!(!messages[4].content.contains("Created At:"));
+        assert!(messages[5].is_injected());
+        assert!(messages[6].is_injected());
+    }
+
+    #[tokio::test]
+    async fn lists_projects_sessions_and_messages_from_sqlite_and_brain() {
+        let dir = std::env::temp_dir().join(format!(
+            "ccg-antigravity-session-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app_dir = dir.join("antigravity");
+        let projects_dir = dir.join("config").join("projects");
+        let logs_dir = app_dir
+            .join("brain")
+            .join("conv-1")
+            .join(".system_generated")
+            .join("logs");
+        std::fs::create_dir_all(&projects_dir).unwrap();
+        std::fs::create_dir_all(&logs_dir).unwrap();
+
+        std::fs::write(
+            projects_dir.join("proj-1.json"),
+            r#"{"id":"proj-1","name":"ccg-gateway","projectResources":{"resources":[{"gitFolder":{"folderUri":"file:///d%3A/dev/ccg-gateway"}}]}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            logs_dir.join("transcript_full.jsonl"),
+            r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-09T11:13:30Z","content":"<USER_REQUEST>\nCheck adapter\n</USER_REQUEST>"}"#,
+        )
+        .unwrap();
+
+        let db_path = app_dir.join("conversation_summaries.db");
+        let options = SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true);
+        let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+        sqlx::query(
+            r#"
+            CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                preview TEXT NOT NULL DEFAULT '',
+                last_modified_time TEXT NOT NULL,
+                workspace_uris TEXT NOT NULL DEFAULT '',
+                project_id TEXT NOT NULL DEFAULT '',
+                parent_conversation_id TEXT NOT NULL DEFAULT '',
+                app_data_dir TEXT NOT NULL DEFAULT ''
+            )
+            "#,
+        )
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        sqlx::query(
+            r#"
+            INSERT INTO conversation_summaries
+            (conversation_id, title, preview, last_modified_time, workspace_uris, project_id, parent_conversation_id, app_data_dir)
+            VALUES
+            ('conv-1', 'Adapter Task', 'Preview', '2026-12-09 11:15:00.000+00:00', '["file:///d%3A/dev/ccg-gateway"]', 'proj-1', '', 'antigravity'),
+            ('conv-sub', 'Subagent', 'Sub', '2026-12-09 11:16:00.000+00:00', '["file:///d%3A/dev/ccg-gateway"]', 'proj-1', 'conv-1', 'antigravity')
+            "#,
+        )
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        drop(conn);
+
+        let projects = get_antigravity_projects(&dir, 1, 20).await.unwrap();
+        assert_eq!(projects.total, 1);
+        assert_eq!(projects.items[0].name, "proj-1");
+        assert_eq!(projects.items[0].display_name, "ccg-gateway");
+        assert_eq!(projects.items[0].full_path, "d:/dev/ccg-gateway");
+        assert_eq!(projects.items[0].session_count, 1);
+
+        let sessions = get_antigravity_sessions(&dir, "proj-1", 1, 20)
+            .await
+            .unwrap();
+        assert_eq!(sessions.total, 1);
+        assert_eq!(sessions.items[0].session_id, "conv-1");
+        assert_eq!(sessions.items[0].first_message, "Adapter Task");
+        assert!(sessions.items[0].size > 0);
+
+        let messages = get_antigravity_messages(&dir, "conv-1").await.unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].role, "user");
+        assert_eq!(messages[0].content, "Check adapter");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

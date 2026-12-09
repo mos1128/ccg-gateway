@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "antigravity",
+  "sort_order": 100,
+  "name": "Antigravity",
+  "remark": "管理 Antigravity 桌面端与 CLI 共用的 MCP、Skills、全局提示词（~/.gemini/AGENTS.md）以及只读会话追溯；模型请求不经过 CCG 网关转发。",
+  "remark_en": "Manages MCP, Skills, global prompts (~/.gemini/AGENTS.md), and read-only session history shared by Antigravity App and CLI; model requests do not route through CCG Gateway.",
+  "icon": {
+    "view_box": "12 16 156 156",
+    "linear_gradient": [
+      { "offset": 0, "color": "#4285F4" },
+      { "offset": 0.4, "color": "#34A853" },
+      { "offset": 0.72, "color": "#FBBC04" },
+      { "offset": 1, "color": "#EA4335" }
+    ],
+    "paths": [
+      {
+        "fill": "linear_gradient",
+        "d": "M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z"
+      }
+    ]
+  },
+  "config_dir": "~/.gemini",
+  "user_agent": ["antigravity"],
+  "protocols": ["gemini_generate_content"],
+  "features": {
+    "provider_config": { "enabled": false },
+    "global_preset": { "enabled": false },
+    "profiles": { "enabled": false },
+    "official_login": { "enabled": false },
+    "model_mapping": { "enabled": false },
+    "token_usage": { "enabled": false },
+    "skills": { "enabled": true, "directory": "config/skills" },
+    "mcp": {
+      "enabled": true,
+      "file": "config/mcp_config.json",
+      "format": "json",
+      "servers_path": ["mcpServers"]
+    },
+    "sessions": { "enabled": true, "adapter": "antigravity" },
+    "prompts": { "enabled": true, "file": "AGENTS.md" }
+  }
+}

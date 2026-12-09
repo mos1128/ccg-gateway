@@ -15,7 +15,7 @@
 
 ## 📖 简介
 
-CCG Gateway 是一款面向 Claude Code、Codex、OpenCode、Kimi Code、ZCode、Grok Build、Pi、Oh My Pi、DeepSeek Harness 等 Agent 的桌面端管理工具，集智能网关、账号管理、配置管理于一体。
+CCG Gateway 是一款面向 Claude Code、Codex、OpenCode、Kimi Code、ZCode、Grok Build、Pi、Oh My Pi、DeepSeek Harness、Antigravity 等 Agent 的桌面端管理工具，集智能网关、账号管理、配置管理于一体。
 
 本项目根据作者实际需求立项，解决使用过程中遇到的各种痛点，开发过程中参考了部分开源项目，详见 [致谢](#-致谢)。
 
@@ -23,7 +23,7 @@ CCG Gateway 是一款面向 Claude Code、Codex、OpenCode、Kimi Code、ZCode�
 
 ## ✨ 特性
 
-- 🧩 **多 Agent 管理** - 内置 9 个 Agent 模板，也可用自定义模板接入新的 Agent
+- 🧩 **多 Agent 管理** - 内置 10 个 Agent 模板，也可用自定义模板接入新的 Agent
 - 🔌 **多协议路由** - 支持 Anthropic Messages / OpenAI Chat / OpenAI Responses / Gemini generateContent 四类端点
 - 🔄 **协议转换** - Anthropic Messages / OpenAI Chat / OpenAI Responses 三者互转，Agent 可直接使用不同协议的服务商
 - 🔀 **故障转移** - 上游失败自动重试、切换服务商、阶梯熔断冷却，用户零感知
@@ -80,6 +80,7 @@ CCG Gateway 是一款面向 Claude Code、Codex、OpenCode、Kimi Code、ZCode�
 - 用户模板默认放在 `~/.ccg-gateway/agent-definitions/{id}.json`，修改后需要重启软件。字段定义、可用值和完整示例见 [Agent 模板开发指南](agent-template-guide.md)。
 - OpenCode 模板支持 V2 配置结构（含 `openai` / `anthropic` / `google` 路由）；V1 用户请升级 OpenCode 或使用用户模板。Pi、OMP 与 DeepSeek Harness 亦同步支持 Gemini（`google`）路由，Kimi Code 已预置网关模型免手工执行 `/provider`。
 - ZCode 写入桌面端 `v2/config.json`；应用前请关闭 ZCode 桌面端，避免其内存状态回写覆盖配置。
+- Antigravity 模板管理桌面端与 CLI 共用的 MCP（`~/.gemini/config/mcp_config.json`）、Skills（`~/.gemini/config/skills`）、全局提示词（`~/.gemini/AGENTS.md`）与只读会话追溯，不接管模型请求转发。
 
 ### 中转服务商
 

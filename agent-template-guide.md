@@ -294,7 +294,7 @@ Codex、OpenCode、Pi、OMP 与 DeepSeek Harness 统一使用用户级公共目�
 | Key | 类型与可用值 | 含义与注意事项 |
 | --- | --- | --- |
 | `enabled` | `true` / `false` | 是否支持读取和管理会话。 |
-| `adapter` | 非空字符串 | `enabled: true` 时必填。当前可用值为 `claude_code`、`codex`、`gemini`、`opencode`、`kimi_code`、`zcode`、`grok`、`pi`、`omp`、`dsh`。 |
+| `adapter` | 非空字符串 | `enabled: true` 时必填。当前可用值为 `claude_code`、`codex`、`gemini`、`opencode`、`kimi_code`、`zcode`、`grok`、`pi`、`omp`、`dsh`、`antigravity`。 |
 
 Session adapter 是已经编译进 CCG 的解析实现。用户模板不能只靠填写新的字符串来增加一种会话格式。
 
