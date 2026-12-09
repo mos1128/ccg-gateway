@@ -492,6 +492,14 @@ mod kimi_template_tests {
         let definition: AgentDefinition =
             serde_json::from_str(include_str!("../../../agent-definitions/kimi_code.json"))
                 .expect("kimi template");
+        assert_eq!(
+            definition.protocols,
+            vec![
+                crate::db::models::Protocol::OpenaiResponses,
+                crate::db::models::Protocol::OpenaiChat,
+                crate::db::models::Protocol::AnthropicMessages,
+            ]
+        );
         let operations = definition.features.provider_config.operations;
         let context = PatchContext {
             target_endpoint: "https://gateway.test".to_string(),
@@ -515,12 +523,50 @@ mod kimi_template_tests {
         );
         assert_eq!(
             value["providers"]["openai"]["type"].as_str(),
-            Some("openai")
+            Some("openai_responses")
         );
         assert_eq!(
             value["providers"]["openai"]["base_url"].as_str(),
             Some("https://gateway.test")
         );
+        assert_eq!(
+            value["providers"]["openai-chat"]["type"].as_str(),
+            Some("openai")
+        );
+        assert_eq!(
+            value["providers"]["openai-chat"]["api_key"].as_str(),
+            Some("token-123")
+        );
+        assert_eq!(
+            value["models"]["ccg-anthropic/claude"]["provider"].as_str(),
+            Some("anthropic")
+        );
+        assert_eq!(
+            value["models"]["ccg-anthropic/claude"]["model"].as_str(),
+            Some("claude-sonnet-4-6")
+        );
+        assert_eq!(
+            value["models"]["ccg-anthropic/claude"]["max_context_size"].as_integer(),
+            Some(200000)
+        );
+        assert_eq!(
+            value["models"]["ccg-openai/gpt"]["provider"].as_str(),
+            Some("openai")
+        );
+        assert_eq!(
+            value["models"]["ccg-openai/gpt"]["model"].as_str(),
+            Some("gpt-5.2")
+        );
+        assert_eq!(
+            value["models"]["ccg-openai/gpt"]["max_context_size"].as_integer(),
+            Some(400000)
+        );
+
+        let cleaned =
+            safely_remove_operations(ConfigFormat::Toml, &output, &operations, &context).unwrap();
+        let cleaned_val: ::toml::Value = ::toml::from_str(&cleaned).unwrap();
+        assert!(cleaned_val.get("providers").is_none());
+        assert!(cleaned_val.get("models").is_none());
 
         let raw: Value =
             serde_json::from_str(include_str!("../../../agent-definitions/kimi_code.json"))

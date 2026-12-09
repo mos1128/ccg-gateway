@@ -3,8 +3,8 @@
   "id": "kimi_code",
   "sort_order": 50,
   "name": "Kimi Code",
-  "remark": "注意：需要先在 KimiCode 中通过 /provider 命令添加 anthropic 和 openai 服务商（key随意输入），然后再开启网关中 KimiCode 的路由模式。\n网关会接管 anthropic、openai 服务商；分别使用 Anthropic Messages、OpenAI Chat Completions 协议，选择对应的模型即可。\nKimi Code CLI 和桌面端共享配置。",
-  "remark_en": "Note: first add the anthropic and openai providers in KimiCode via the /provider command (any key will do), then enable KimiCode routing in the gateway.\nThe gateway takes over the anthropic and openai providers, using the Anthropic Messages and OpenAI Chat Completions protocols respectively — just pick the corresponding models.\nThe Kimi Code CLI and desktop app share configuration.",
+  "remark": "网关已自动配置 anthropic（Anthropic Messages）、openai（OpenAI Responses）及 openai-chat（OpenAI Chat Completions）服务商，并预置 ccg-anthropic/claude 与 ccg-openai/gpt 网关模型，无需手工执行 /provider。\nKimi Code CLI 和桌面端共享配置。",
+  "remark_en": "The gateway automatically configures the anthropic (Anthropic Messages), openai (OpenAI Responses), and openai-chat (OpenAI Chat Completions) providers along with preset gateway models ccg-anthropic/claude and ccg-openai/gpt, so no manual /provider setup is required.\nThe Kimi Code CLI and desktop app share configuration.",
   "icon": {
     "view_box": "0 0 54 38",
     "paths": [
@@ -21,7 +21,7 @@
   "config_dir": "~/.kimi-code",
   "config_dir_env": "KIMI_CODE_HOME",
   "user_agent": ["kimi-code-cli"],
-  "protocols": ["openai_chat", "anthropic_messages"],
+  "protocols": ["openai_responses", "openai_chat", "anthropic_messages"],
   "features": {
     "provider_config": {
       "enabled": true,
@@ -56,7 +56,7 @@
           "file": "config.toml",
           "format": "toml",
           "path": ["providers", "openai", "type"],
-          "value": "openai"
+          "value": "openai_responses"
         },
         {
           "id": "set-openai-endpoint",
@@ -73,6 +73,78 @@
           "format": "toml",
           "path": ["providers", "openai", "api_key"],
           "value": "{target.token}"
+        },
+        {
+          "id": "set-openai-chat-type",
+          "op": "set",
+          "file": "config.toml",
+          "format": "toml",
+          "path": ["providers", "openai-chat", "type"],
+          "value": "openai"
+        },
+        {
+          "id": "set-openai-chat-endpoint",
+          "op": "set",
+          "file": "config.toml",
+          "format": "toml",
+          "path": ["providers", "openai-chat", "base_url"],
+          "value": "{target.endpoint}"
+        },
+        {
+          "id": "set-openai-chat-token",
+          "op": "set",
+          "file": "config.toml",
+          "format": "toml",
+          "path": ["providers", "openai-chat", "api_key"],
+          "value": "{target.token}"
+        },
+        {
+          "id": "set-ccg-anthropic-model-provider",
+          "op": "set",
+          "file": "config.toml",
+          "format": "toml",
+          "path": ["models", "ccg-anthropic/claude", "provider"],
+          "value": "anthropic"
+        },
+        {
+          "id": "set-ccg-anthropic-model-name",
+          "op": "set",
+          "file": "config.toml",
+          "format": "toml",
+          "path": ["models", "ccg-anthropic/claude", "model"],
+          "value": "claude-sonnet-4-6"
+        },
+        {
+          "id": "set-ccg-anthropic-model-context",
+          "op": "set",
+          "file": "config.toml",
+          "format": "toml",
+          "path": ["models", "ccg-anthropic/claude", "max_context_size"],
+          "value": 200000
+        },
+        {
+          "id": "set-ccg-openai-model-provider",
+          "op": "set",
+          "file": "config.toml",
+          "format": "toml",
+          "path": ["models", "ccg-openai/gpt", "provider"],
+          "value": "openai"
+        },
+        {
+          "id": "set-ccg-openai-model-name",
+          "op": "set",
+          "file": "config.toml",
+          "format": "toml",
+          "path": ["models", "ccg-openai/gpt", "model"],
+          "value": "gpt-5.2"
+        },
+        {
+          "id": "set-ccg-openai-model-context",
+          "op": "set",
+          "file": "config.toml",
+          "format": "toml",
+          "path": ["models", "ccg-openai/gpt", "max_context_size"],
+          "value": 400000
         }
       ]
     },
