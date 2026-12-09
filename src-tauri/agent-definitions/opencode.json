@@ -3,8 +3,8 @@
   "id": "opencode",
   "sort_order": 40,
   "name": "OpenCode",
-  "remark": "网关会接管 anthropic、openai 服务商；分别使用 Anthropic Messages、OpenAI Responses 协议，选择对应的模型即可。\nOpenCode CLI 和桌面端共享配置。",
-  "remark_en": "The gateway takes over the anthropic and openai providers, using the Anthropic Messages and OpenAI Responses protocols respectively — just pick the corresponding models.\nThe OpenCode CLI and desktop app share configuration.",
+  "remark": "网关会接管 anthropic、openai、google 服务商；分别使用 Anthropic Messages、OpenAI Responses、Gemini GenerateContent 协议，选择对应的模型即可。\nOpenCode CLI 和桌面端共享配置。",
+  "remark_en": "The gateway takes over the anthropic, openai, and google providers, using Anthropic Messages, OpenAI Responses, and Gemini GenerateContent respectively — just pick the corresponding models.\nThe OpenCode CLI and desktop app share configuration.",
   "icon": {
     "view_box": "0 0 512 512",
     "paths": [
@@ -26,7 +26,7 @@
   "config_dir": "~/.config/opencode",
   "config_dir_env": "OPENCODE_CONFIG_DIR",
   "user_agent": ["opencode"],
-  "protocols": ["openai_responses", "anthropic_messages", "openai_chat"],
+  "protocols": ["openai_responses", "anthropic_messages", "openai_chat", "gemini_generate_content"],
   "features": {
     "provider_config": {
       "enabled": true,
@@ -69,6 +69,22 @@
           "file": "opencode.json",
           "format": "jsonc",
           "path": ["providers", "openai", "settings", "apiKey"],
+          "value": "{target.token}"
+        },
+        {
+          "id": "set-google-endpoint",
+          "op": "set",
+          "file": "opencode.json",
+          "format": "jsonc",
+          "path": ["providers", "google", "settings", "baseURL"],
+          "value": "{target.endpoint}/v1beta"
+        },
+        {
+          "id": "set-google-token",
+          "op": "set",
+          "file": "opencode.json",
+          "format": "jsonc",
+          "path": ["providers", "google", "settings", "apiKey"],
           "value": "{target.token}"
         }
       ]

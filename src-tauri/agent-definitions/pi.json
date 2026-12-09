@@ -3,8 +3,8 @@
   "id": "pi",
   "sort_order": 80,
   "name": "Pi",
-  "remark": "网关会接管 Pi 内置的 anthropic、openai 服务商；分别使用 Anthropic Messages、OpenAI Responses 协议，选择对应的模型即可。\n使用 MCP 需先运行 pi install npm:pi-mcp-adapter 安装适配器。",
-  "remark_en": "The gateway takes over Pi's built-in anthropic and openai providers, using the Anthropic Messages and OpenAI Responses protocols respectively — just pick the corresponding models.\nTo use MCP, first run pi install npm:pi-mcp-adapter to install the adapter.",
+  "remark": "网关会接管 Pi 内置的 anthropic、openai、google 服务商；分别使用 Anthropic Messages、OpenAI Responses、Gemini GenerateContent 协议，选择对应的模型即可。\n使用 MCP 需先运行 pi install npm:pi-mcp-adapter 安装适配器。",
+  "remark_en": "The gateway takes over Pi's built-in anthropic, openai, and google providers, using Anthropic Messages, OpenAI Responses, and Gemini GenerateContent respectively — just pick the corresponding models.\nTo use MCP, first run pi install npm:pi-mcp-adapter to install the adapter.",
   "icon": {
     "view_box": "140 140 520 520",
     "paths": [
@@ -22,7 +22,7 @@
   "config_dir": "~/.pi/agent",
   "config_dir_env": "PI_CODING_AGENT_DIR",
   "user_agent": ["pi/"],
-  "protocols": ["openai_responses", "anthropic_messages", "openai_chat"],
+  "protocols": ["openai_responses", "anthropic_messages", "openai_chat", "gemini_generate_content"],
   "features": {
     "provider_config": {
       "enabled": true,
@@ -82,6 +82,30 @@
           "format": "jsonc",
           "path": ["providers", "anthropic", "api"],
           "value": "anthropic-messages"
+        },
+        {
+          "id": "set-google-endpoint",
+          "op": "set",
+          "file": "models.json",
+          "format": "jsonc",
+          "path": ["providers", "google", "baseUrl"],
+          "value": "{target.endpoint}"
+        },
+        {
+          "id": "set-google-token",
+          "op": "set",
+          "file": "models.json",
+          "format": "jsonc",
+          "path": ["providers", "google", "apiKey"],
+          "value": "{target.token}"
+        },
+        {
+          "id": "set-google-api",
+          "op": "set",
+          "file": "models.json",
+          "format": "jsonc",
+          "path": ["providers", "google", "api"],
+          "value": "google-generative-ai"
         }
       ]
     },

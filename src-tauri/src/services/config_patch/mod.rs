@@ -443,6 +443,14 @@ mod template_tests {
             value["providers"]["openai"]["settings"]["apiKey"],
             "token-123"
         );
+        assert_eq!(
+            value["providers"]["google"]["settings"]["baseURL"],
+            "https://gateway.test/v1beta"
+        );
+        assert_eq!(
+            value["providers"]["google"]["settings"]["apiKey"],
+            "token-123"
+        );
         assert!(value.get("provider").is_none());
         assert_eq!(
             definition.features.mcp.servers_path,
@@ -697,5 +705,30 @@ mod agent_template_path_tests {
         ));
         assert!(definition.features.sessions.enabled);
         assert_eq!(definition.features.sessions.adapter.as_deref(), Some("dsh"));
+    }
+
+    #[test]
+    fn gemini_capable_agents_declare_gemini_protocol() {
+        for (name, source) in [
+            (
+                "opencode",
+                include_str!("../../../agent-definitions/opencode.json"),
+            ),
+            ("zcode", include_str!("../../../agent-definitions/zcode.json")),
+            ("pi", include_str!("../../../agent-definitions/pi.json")),
+            ("omp", include_str!("../../../agent-definitions/omp.json")),
+            (
+                "deepseek_harness",
+                include_str!("../../../agent-definitions/deepseek_harness.json"),
+            ),
+        ] {
+            let definition = definition(source);
+            assert!(
+                definition
+                    .protocols
+                    .contains(&Protocol::GeminiGenerateContent),
+                "{name} should declare gemini_generate_content"
+            );
+        }
     }
 }
