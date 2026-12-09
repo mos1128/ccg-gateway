@@ -194,24 +194,6 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
             Lang::En => "A config file path may contain only one wildcard: {}",
         },
 
-        // commands/plugin_commands.rs
-        "err.plugin.no_agent_enabled" => match lang {
-            Lang::Zh => "没有 Agent 启用插件功能",
-            Lang::En => "No Agent has the plugin feature enabled",
-        },
-        "err.plugin.multiple_agents" => match lang {
-            Lang::Zh => "插件功能同时启用了多个 Agent: {}",
-            Lang::En => "The plugin feature is enabled for multiple Agents: {}",
-        },
-        "err.plugin.unknown_agent" => match lang {
-            Lang::Zh => "未知 Agent: {}",
-            Lang::En => "Unknown Agent: {}",
-        },
-        "err.plugin.dsh_only" => match lang {
-            Lang::Zh => "插件功能当前仅支持 dsh adapter",
-            Lang::En => "The plugin feature currently only supports the dsh adapter",
-        },
-
         // services/config_patch/*
         "err.patch.json_parse_failed" => match lang {
             Lang::Zh => "{} JSON 解析失败: {}",

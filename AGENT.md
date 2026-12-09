@@ -8,7 +8,7 @@
 - 模板格式以 `src-tauri/agent-definitions/agent-definition.schema.json` 为准，字段含义与边界见 `agent-template-guide.md`。
 - 只修改现有模板内容时，不应改动通用 Rust 或前端代码。
 - 新增模板字段时，必须同步 schema、`db/models.rs`、`services/agent.rs` 的运行时校验、前端共享类型和模板指南。
-- 只有模板无法表达的新行为才修改代码，例如新增请求协议、会话解析器、插件生命周期或 MCP 适配器。
+- 只有模板无法表达的新行为才修改代码，例如新增请求协议、会话解析器或 MCP 适配器。
 - 模板修改后需要重启应用，并在 Agent 页面确认没有“定义加载错误”。
 
 ## 二、后端边界

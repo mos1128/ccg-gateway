@@ -135,7 +135,6 @@ const featureKeys: AgentFeatureName[] = [
   'skills',
   'mcp',
   'sessions',
-  'plugins',
   'prompts',
 ]
 const featureLabels = computed<Record<AgentFeatureName, string>>(() => ({
@@ -148,7 +147,6 @@ const featureLabels = computed<Record<AgentFeatureName, string>>(() => ({
   skills: t('agents.features.skills'),
   mcp: t('agents.features.mcp'),
   sessions: t('agents.features.sessions'),
-  plugins: t('agents.features.plugins'),
   prompts: t('agents.features.prompts'),
 }))
 

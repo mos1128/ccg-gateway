@@ -9,7 +9,7 @@ export const PROTOCOL_LABELS: Record<Protocol, string> = {
 }
 // 可互相转换的协议，Gemini 不参与转换
 export const CONVERTIBLE_PROTOCOLS: Protocol[] = ['anthropic_messages', 'openai_chat', 'openai_responses']
-export type AgentFeatureName = 'provider_config' | 'global_preset' | 'profiles' | 'official_login' | 'model_mapping' | 'token_usage' | 'skills' | 'mcp' | 'sessions' | 'plugins' | 'prompts'
+export type AgentFeatureName = 'provider_config' | 'global_preset' | 'profiles' | 'official_login' | 'model_mapping' | 'token_usage' | 'skills' | 'mcp' | 'sessions' | 'prompts'
 
 export interface ToggleFeature {
   enabled: boolean
@@ -133,7 +133,6 @@ export interface AgentFeatures {
   skills: SkillFeature
   mcp: McpFeature
   sessions: AdapterFeature
-  plugins: AdapterFeature
   prompts: FileFeature
 }
 
@@ -831,17 +830,4 @@ export interface SystemLogListResponse {
   total: number
   page: number
   page_size: number
-}
-
-// Plugin types
-export interface PluginItem {
-  profile: string
-  name: string
-  version: string | null
-  description: string | null
-}
-
-// 插件操作返回结果
-export interface PluginActionResult {
-  cli_output: string
 }

@@ -160,7 +160,6 @@
       "servers_path": ["mcp_servers"]
     },
     "sessions": { "enabled": true, "adapter": "grok" },
-    "plugins": { "enabled": false },
     "prompts": { "enabled": true, "file": "AGENTS.md" }
   }
 }

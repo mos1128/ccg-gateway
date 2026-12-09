@@ -8,7 +8,7 @@ Agent 模板是一个声明式 JSON 文件，用来告诉 CCG Gateway：如何�
 
 ## 1. 最小合法模板
 
-除 `remark`、`remark_en`、`config_dir_env` 和 `icon` 外，所有顶层 key 都必须出现。`features` 下的 11 个功能也必须全部出现；不支持的功能写成 `{ "enabled": false }`。
+除 `remark`、`remark_en`、`config_dir_env` 和 `icon` 外，所有顶层 key 都必须出现。`features` 下的 10 个功能也必须全部出现；不支持的功能写成 `{ "enabled": false }`。
 
 ```json
 {
@@ -29,7 +29,6 @@ Agent 模板是一个声明式 JSON 文件，用来告诉 CCG Gateway：如何�
     "skills": { "enabled": false },
     "mcp": { "enabled": false },
     "sessions": { "enabled": false },
-    "plugins": { "enabled": false },
     "prompts": { "enabled": false }
   }
 }
@@ -107,7 +106,6 @@ Agent 模板是一个声明式 JSON 文件，用来告诉 CCG Gateway：如何�
 | `skills` | 允许管理该 Agent 的 Skills | `directory` 或 `directories`（二选一）。 |
 | `mcp` | 允许管理该 Agent 的 MCP 配置 | `file`、`format`；除 `dsh` adapter 外还需要 `servers_path`。 |
 | `sessions` | 允许读取和管理该 Agent 的会话 | `adapter`。 |
-| `plugins` | 允许管理该 Agent 的插件 | `adapter`。 |
 | `prompts` | 允许管理该 Agent 的提示词文件 | `file`。 |
 
 ### `provider_config`
@@ -299,15 +297,6 @@ Codex、OpenCode、Pi、OMP 与 DeepSeek Harness 统一使用用户级公共目�
 | `adapter` | 非空字符串 | `enabled: true` 时必填。当前可用值为 `claude_code`、`codex`、`gemini`、`opencode`、`kimi_code`、`zcode`、`grok`、`pi`、`omp`、`dsh`。 |
 
 Session adapter 是已经编译进 CCG 的解析实现。用户模板不能只靠填写新的字符串来增加一种会话格式。
-
-### `plugins`
-
-| Key | 类型与可用值 | 含义与注意事项 |
-| --- | --- | --- |
-| `enabled` | `true` / `false` | 是否支持插件管理。 |
-| `adapter` | 非空字符串 | `enabled: true` 时必填。当前实际实现为 `dsh`。 |
-
-Plugin adapter 是已经编译进 CCG 的插件生命周期实现，不能由模板新增。`dsh` adapter 通过 `dsh plugin` 命令（pnpm 转发）管理 DeepSeek Harness profile 的插件，并将 CCG 解析的配置根目录传为 `DSH_HOME`。DSH bundle 会自动激活；普通依赖只安装，不会自动激活。`desktop` profile 必须先由桌面版初始化。
 
 ### `prompts`
 
@@ -521,7 +510,7 @@ DSH 的会话位于 `<config_dir>/sessions/--<cwd>--/<session-id>/session.vN.jso
 
 1. 文件名与 `id` 完全一致，`id` 没有大写字母。
 2. `user_agent` 和 `protocols` 来自 Agent 的真实请求，不是根据名称猜测。
-3. `features` 下 11 个功能 key 全部存在，开启的功能包含其必填 key。
+3. `features` 下 10 个功能 key 全部存在，开启的功能包含其必填 key。
 4. 每个相对路径都从最终生效的 `config_dir` 展开检查过。
 5. 同一文件只使用一种 `format`，`env` operation 的 `path` 只有一个元素。
 6. 地址和密钥使用 `{target.endpoint}`、`{target.token}`，模板中不包含真实密钥。

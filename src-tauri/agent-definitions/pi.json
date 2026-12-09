@@ -138,7 +138,6 @@
       "servers_path": ["mcpServers"]
     },
     "sessions": { "enabled": true, "adapter": "pi" },
-    "plugins": { "enabled": false },
     "prompts": { "enabled": true, "file": "AGENTS.md" }
   }
 }

@@ -218,7 +218,6 @@
       "servers_path": ["mcpServers"]
     },
     "sessions": { "enabled": true, "adapter": "omp" },
-    "plugins": { "enabled": false },
     "prompts": { "enabled": true, "file": "agent/AGENTS.md" }
   }
 }

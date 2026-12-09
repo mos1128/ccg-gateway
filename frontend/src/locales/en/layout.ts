@@ -8,8 +8,7 @@ export default {
     sessions: 'Sessions',
     mcp: 'MCP',
     prompts: 'Prompts',
-    skills: 'Skills',
-    plugins: 'Plugins'
+    skills: 'Skills'
   },
   more: 'More',
   theme: {

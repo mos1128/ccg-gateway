@@ -307,8 +307,7 @@ const nav = computed(() => [
   { label: t('layout.nav.sessions'), path: '/sessions' },
   { label: t('layout.nav.mcp'), path: '/mcp' },
   { label: t('layout.nav.prompts'), path: '/prompts' },
-  { label: t('layout.nav.skills'), path: '/skills' },
-  { label: t('layout.nav.plugins'), path: '/plugins' }
+  { label: t('layout.nav.skills'), path: '/skills' }
 ])
 const MORE_NAV_KEY = '__more'
 

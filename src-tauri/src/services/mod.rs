@@ -7,7 +7,6 @@ pub mod dsh_config;
 pub mod dsh_mcp;
 pub mod model_sync;
 pub mod official_credential;
-pub mod plugin;
 pub mod pricing;
 pub mod protocol;
 pub mod provider;

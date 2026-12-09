@@ -9,7 +9,6 @@ export default {
     skills: 'Skill',
     mcp: 'MCP',
     sessions: 'Session',
-    plugins: 'Plugin',
     prompts: 'Prompts'
   },
   cliMode: {

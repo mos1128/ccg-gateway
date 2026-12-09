@@ -57,7 +57,6 @@ This project was initiated based on the author's actual needs to solve various p
   <img src="img/9.png" width="48%" />
   <img src="img/10.png" width="48%" />
   <img src="img/11.png" width="48%" />
-  <img src="img/12.png" width="48%" />
 </div>
 
 ---
@@ -121,12 +120,11 @@ This project was initiated based on the author's actual needs to solve various p
 - Request detail data is stored in files, allowing cleanup of large logs while retaining metadata.
 - Cleanup Scopes: all logs / all details / statistics / logs older than 30 days / details older than 30 days.
 
-### MCP / Prompts / Skills / Plugin Management
+### MCP / Prompts / Skills Management
 
 - MCP: Configure once, enable/disable across multiple Agents; special Agents get the format converted automatically.
 - Prompts: Configure once, enable/disable across multiple Agents.
 - Skills: add a remote Git repository or local directory as a skill repo, browse and install skills from it, with favorites, reinstall, uninstall, and a stale marker; Codex, OpenCode, Pi, OMP, and DeepSeek Harness share `~/.agents/skills`.
-- Plugins: install DeepSeek Harness plugins directly from a Git repository URL, with update and uninstall.
 
 ### Appearance & Experience
 

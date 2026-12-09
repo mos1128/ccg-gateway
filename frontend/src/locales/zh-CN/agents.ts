@@ -26,7 +26,6 @@ export default {
     skills: 'Skill',
     mcp: 'MCP',
     sessions: 'Session',
-    plugins: 'Plugin',
     prompts: '提示词'
   }
 }

@@ -590,8 +590,6 @@ pub fn run() {
             commands::credential_commands::get_cli_mode,
             commands::credential_commands::set_cli_mode,
             commands::credential_commands::set_dashboard_cli_mode,
-            commands::plugin_commands::get_installed_plugins,
-            commands::plugin_commands::plugin_action,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

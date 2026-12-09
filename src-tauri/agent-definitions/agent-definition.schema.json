@@ -38,7 +38,6 @@
         "skills",
         "mcp",
         "sessions",
-        "plugins",
         "prompts"
       ],
       "properties": {
@@ -51,7 +50,6 @@
         "skills": { "$ref": "#/$defs/skillFeature" },
         "mcp": { "$ref": "#/$defs/mcpFeature" },
         "sessions": { "$ref": "#/$defs/adapterFeature" },
-        "plugins": { "$ref": "#/$defs/adapterFeature" },
         "prompts": { "$ref": "#/$defs/fileFeature" }
       },
       "additionalProperties": false

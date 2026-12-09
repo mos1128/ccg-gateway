@@ -439,7 +439,7 @@ fn validate_definition(value: &Value, file: &Path, ids: &mut HashSet<String>) ->
                     );
                 }
             }
-            "sessions" | "plugins" => {
+            "sessions" => {
                 if feature.get("adapter").and_then(Value::as_str).is_none() {
                     panic!("{}: enabled {} needs an adapter", file.display(), name);
                 }

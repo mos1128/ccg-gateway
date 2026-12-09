@@ -57,7 +57,6 @@ CCG Gateway 是一款面向 Claude Code、Codex、OpenCode、Kimi Code、ZCode�
   <img src="img/9.png" width="48%" />
   <img src="img/10.png" width="48%" />
   <img src="img/11.png" width="48%" />
-  <img src="img/12.png" width="48%" />
 </div>
 
 
@@ -122,12 +121,11 @@ CCG Gateway 是一款面向 Claude Code、Codex、OpenCode、Kimi Code、ZCode�
 - 请求详情数据通过文件存储，可清理大体积日志同时保留元数据。
 - 清理粒度：全部日志 / 全部详情 / 统计数据 / 30 天前日志 / 30 天前详情。
 
-### MCP / 提示词 / Skill / 插件管理
+### MCP / 提示词 / Skill 管理
 
 - MCP：一次配置，多 Agent 启用 / 停用，特殊 Agent 会自动转换格式。
 - 提示词：一次配置，多 Agent 启用 / 停用。
 - Skill：支持添加远程 Git 仓库或本地目录作为技能仓库，浏览并安装其中的技能，提供收藏、重装、卸载与失效标记；Codex、OpenCode、Pi、OMP 与 DeepSeek Harness 共用公共目录 `~/.agents/skills`。
-- 插件：输入 Git 仓库地址即可直接安装 DeepSeek Harness 插件，提供更新与卸载。
 
 ### 外观与体验
 

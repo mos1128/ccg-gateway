@@ -157,7 +157,6 @@
       "servers_path": ["mcp_servers"]
     },
     "sessions": { "enabled": true, "adapter": "codex" },
-    "plugins": { "enabled": false },
     "prompts": { "enabled": true, "file": "AGENTS.md" }
   }
 }

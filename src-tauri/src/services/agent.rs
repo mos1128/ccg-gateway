@@ -595,7 +595,6 @@ fn validate_definition(definition: &AgentDefinition) -> Result<(), String> {
     validate_skills(definition)?;
     validate_mcp(&definition.features.mcp)?;
     validate_adapter(&definition.features.sessions, "sessions")?;
-    validate_adapter(&definition.features.plugins, "plugins")?;
     validate_file_feature(&definition.features.prompts, "prompts")?;
     Ok(())
 }
@@ -784,7 +783,6 @@ fn feature_exists(features: &AgentFeatures, feature: &str) -> bool {
         "skills" => features.skills.enabled,
         "mcp" => features.mcp.enabled,
         "sessions" => features.sessions.enabled,
-        "plugins" => features.plugins.enabled,
         "prompts" => features.prompts.enabled,
         _ => false,
     }

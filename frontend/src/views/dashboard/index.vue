@@ -315,7 +315,6 @@ const featureLabels = computed(() => ({
   skills: t('dict.feature.skills'),
   mcp: t('dict.feature.mcp'),
   sessions: t('dict.feature.sessions'),
-  plugins: t('dict.feature.plugins'),
   prompts: t('dict.feature.prompts'),
 }) as Record<AgentFeatureName, string>)
 const featureKeys = Object.keys(featureLabels.value) as AgentFeatureName[]

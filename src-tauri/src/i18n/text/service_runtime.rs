@@ -1,4 +1,4 @@
-//! 词条域：运行时服务（scheduler / dsh_mcp / plugin）
+//! 词条域：运行时服务（scheduler / dsh_mcp）
 
 use crate::i18n::Lang;
 
@@ -271,67 +271,6 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
         "err.dsh_mcp.serialize_failed" => match lang {
             Lang::Zh => "DeepSeek Harness MCP 配置序列化失败: {}",
             Lang::En => "Failed to serialize the DeepSeek Harness MCP config: {}",
-        },
-        // 插件管理
-        "err.plugin.dsh_spawn_failed" => match lang {
-            Lang::Zh => "执行 dsh 命令遇到错误：{}（请确认已安装 dsh 且在 PATH 上）",
-            Lang::En => {
-                "Failed to run the dsh command: {} (please make sure dsh is installed and on PATH)"
-            }
-        },
-        "err.plugin.exit_code" => match lang {
-            Lang::Zh => "退出码 {}",
-            Lang::En => "Exit code {}",
-        },
-        "err.plugin.dsh_failed" => match lang {
-            Lang::Zh => "dsh 命令执行失败：\n{}",
-            Lang::En => "dsh command failed:\n{}",
-        },
-        "err.plugin.invalid_profile" => match lang {
-            Lang::Zh => "非法 profile 名: {}",
-            Lang::En => "Invalid profile name: {}",
-        },
-        "err.plugin.read_profiles_dir_failed" => match lang {
-            Lang::Zh => "读取 profiles 目录失败: {}",
-            Lang::En => "Failed to read the profiles directory: {}",
-        },
-        "err.plugin.read_profiles_entry_failed" => match lang {
-            Lang::Zh => "读取 profiles 目录条目失败: {}",
-            Lang::En => "Failed to read a profiles directory entry: {}",
-        },
-        "err.plugin.read_profile_manifest_failed" => match lang {
-            Lang::Zh => "读取 profile package.json 失败: {}",
-            Lang::En => "Failed to read the profile package.json: {}",
-        },
-        "err.plugin.parse_profile_manifest_failed" => match lang {
-            Lang::Zh => "解析 profile package.json 失败: {}",
-            Lang::En => "Failed to parse the profile package.json: {}",
-        },
-        "err.plugin.param_required" => match lang {
-            Lang::Zh => "参数不能为空",
-            Lang::En => "Parameter is required",
-        },
-        "err.plugin.param_invalid_chars" => match lang {
-            Lang::Zh => "参数包含非法字符",
-            Lang::En => "Parameter contains invalid characters",
-        },
-        "err.plugin.unknown_action" => match lang {
-            Lang::Zh => "未知操作: {}",
-            Lang::En => "Unknown action: {}",
-        },
-        "err.plugin.cli_spawn_failed" => match lang {
-            Lang::Zh => "执行 {} 命令遇到错误：{}（请确认已安装且在 PATH 上）",
-            Lang::En => {
-                "Failed to run the {} command: {} (please make sure it is installed and on PATH)"
-            }
-        },
-        "err.plugin.cli_failed" => match lang {
-            Lang::Zh => "{} 命令执行失败：\n{}",
-            Lang::En => "{} command failed:\n{}",
-        },
-        "err.plugin.cli_timeout" => match lang {
-            Lang::Zh => "{} 命令执行超时，已终止",
-            Lang::En => "The {} command timed out and was terminated",
         },
         _ => return None,
     };

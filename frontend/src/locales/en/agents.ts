@@ -26,7 +26,6 @@ export default {
     skills: 'Skills',
     mcp: 'MCP',
     sessions: 'Sessions',
-    plugins: 'Plugins',
     prompts: 'Prompts'
   }
 }

@@ -5,7 +5,7 @@ use crate::db::models::{
     AdvancedStatsRow, CliSettingsResponse, CliSettingsUpdate, DiscoverableSkill, GatewaySettings,
     InstalledSkillResponse, McpCliFlag, McpConfig, McpCreate, McpResponse, McpUpdate,
     OfficialCredential, OfficialCredentialCreate, OfficialCredentialResponse,
-    OfficialCredentialUpdate, PaginatedLogs, PaginatedProjects, PaginatedSessions, PluginItem,
+    OfficialCredentialUpdate, PaginatedLogs, PaginatedProjects, PaginatedSessions,
     ProjectInfo, PromptCliFlag, PromptCreate, PromptPreset, PromptResponse, PromptUpdate,
     ProviderStatsResponse, RequestLogDetail, RequestLogItem, ScheduledTaskCreate,
     ScheduledTaskResponse, ScheduledTaskRun, ScheduledTaskRunItem, ScheduledTaskRunListResponse,
@@ -30,7 +30,6 @@ pub mod credential_commands;
 pub mod log_commands;
 pub mod mcp_commands;
 pub mod model_sync_commands;
-pub mod plugin_commands;
 pub mod pricing_commands;
 pub mod prompt_commands;
 pub mod provider_commands;

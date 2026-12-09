@@ -8,8 +8,7 @@ export default {
     sessions: '会话记录',
     mcp: 'MCP',
     prompts: '提示词',
-    skills: 'Skill',
-    plugins: 'Plugin'
+    skills: 'Skill'
   },
   more: '更多',
   theme: {

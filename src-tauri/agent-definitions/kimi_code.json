@@ -188,7 +188,6 @@
       "servers_path": ["mcpServers"]
     },
     "sessions": { "enabled": true, "adapter": "kimi_code" },
-    "plugins": { "enabled": false },
     "prompts": { "enabled": true, "file": "AGENTS.md" }
   }
 }

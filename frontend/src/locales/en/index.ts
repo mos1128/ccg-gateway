@@ -11,7 +11,6 @@ import skills from './skills'
 import scheduledTasks from './scheduledTasks'
 import mcp from './mcp'
 import prompts from './prompts'
-import plugins from './plugins'
 import agents from './agents'
 import updater from './updater'
 
@@ -29,7 +28,6 @@ export default {
   scheduledTasks,
   mcp,
   prompts,
-  plugins,
   agents,
   updater
 } satisfies typeof zhCN

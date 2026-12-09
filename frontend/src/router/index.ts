@@ -17,7 +17,6 @@ const router = createRouter({
         { path: 'mcp', name: 'MCP', component: () => import('@/views/mcp/index.vue') },
         { path: 'prompts', name: 'Prompts', component: () => import('@/views/prompts/index.vue') },
         { path: 'skills', name: 'Skills', component: () => import('@/views/skills/index.vue') },
-        { path: 'plugins', name: 'Plugins', component: () => import('@/views/plugins/index.vue') },
         { path: ':pathMatch(.*)*', redirect: { name: 'Dashboard' } }
       ]
     }

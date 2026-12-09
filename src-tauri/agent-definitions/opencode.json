@@ -119,7 +119,6 @@
       "servers_path": ["mcp", "servers"]
     },
     "sessions": { "enabled": true, "adapter": "opencode" },
-    "plugins": { "enabled": false },
     "prompts": { "enabled": true, "file": "AGENTS.md" }
   }
 }
