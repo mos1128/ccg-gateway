@@ -551,13 +551,7 @@ pub async fn write_credential_config(
     let gateway_url = config.gateway_base_url();
     let current_mode = detect_cli_mode_from_url(db.inner(), &gateway_url, &cred.cli_type).await;
     let default_config = get_cli_default_config(db.inner(), &cred.cli_type).await?;
-    if current_mode == CLI_MODE_PROVIDER_DIRECT {
-        crate::services::agent_config::remove_default_provider_direct_config(
-            db.inner(),
-            &cred.cli_type,
-        )
-        .await?;
-    } else if current_mode == CLI_MODE_PROXY_ROUTE {
+    if current_mode == CLI_MODE_PROXY_ROUTE {
         let has_gateway_config = check_cli_enabled(db.inner(), &cred.cli_type, &gateway_url).await;
         if has_gateway_config {
             sync_cli_config_with_log(
@@ -606,13 +600,6 @@ pub async fn write_credential_config(
     get_credential(db, config, id).await
 }
 
-async fn dashboard_provider_direct_provider(db: &SqlitePool, cli_type: &str) -> Result<Provider> {
-    crate::services::routing::get_first_enabled_provider_for_direct(db, cli_type, DEFAULT_PROFILE)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| crate::tr!("err.credential.no_enabled_provider"))
-}
-
 async fn first_official_credential(db: &SqlitePool, cli_type: &str) -> Result<OfficialCredential> {
     sqlx::query_as(
         "SELECT * FROM official_credentials WHERE cli_type = ? ORDER BY sort_order, id LIMIT 1",
@@ -654,22 +641,6 @@ async fn preferred_default_credential(
     first_official_credential(db, cli_type).await
 }
 
-async fn remember_current_default_provider_direct_provider(
-    db: &SqlitePool,
-    cli_type: &str,
-) -> Result<()> {
-    if let Some(id) = crate::services::agent_config::provider_direct_active_provider_id(
-        db,
-        cli_type,
-        DEFAULT_PROFILE,
-    )
-    .await?
-    {
-        remember_default_provider_direct_provider_id(db, cli_type, id, now_timestamp()).await?;
-    }
-    Ok(())
-}
-
 async fn write_dashboard_proxy_route(
     db: &SqlitePool,
     config: &Config,
@@ -680,9 +651,6 @@ async fn write_dashboard_proxy_route(
     let gateway_url = config.gateway_base_url();
     if current_mode == CLI_MODE_OFFICIAL_DIRECT {
         remove_direct_mode_files_async(db, cli_type).await?;
-    } else if current_mode == CLI_MODE_PROVIDER_DIRECT {
-        remember_current_default_provider_direct_provider(db, cli_type).await?;
-        crate::services::agent_config::remove_default_provider_direct_config(db, cli_type).await?;
     }
 
     let default_config = get_cli_default_config(db, cli_type).await?;
@@ -708,46 +676,6 @@ async fn write_dashboard_proxy_route(
     Ok(())
 }
 
-async fn write_dashboard_provider_direct(
-    db: &SqlitePool,
-    config: &Config,
-    log_db: &LogDb,
-    cli_type: &str,
-    current_mode: &str,
-) -> Result<()> {
-    if current_mode == CLI_MODE_OFFICIAL_DIRECT {
-        remove_direct_mode_files_async(db, cli_type).await?;
-    } else if current_mode == CLI_MODE_PROXY_ROUTE {
-        let gateway_url = config.gateway_base_url();
-        let default_config = get_cli_default_config(db, cli_type).await?;
-        sync_cli_config_with_log(
-            db,
-            &log_db.0,
-            cli_type,
-            false,
-            &default_config,
-            None,
-            &gateway_url,
-        )
-        .await?;
-    }
-
-    let provider = dashboard_provider_direct_provider(db, cli_type).await?;
-    crate::services::agent_config::write_provider_direct_config(db, &provider).await?;
-    let now = now_timestamp();
-    remember_default_provider_direct_provider(db, &provider, now).await?;
-
-    let _ = crate::services::stats::record_system_log_event(
-        &log_db.0,
-        "cli_mode_changed",
-        "logs.sysLog.cli_mode_changed_direct",
-        serde_json::json!({ "cli_type": cli_type, "provider": provider.name }),
-    )
-    .await;
-
-    Ok(())
-}
-
 async fn write_dashboard_official_direct(
     db: &SqlitePool,
     config: &Config,
@@ -759,10 +687,7 @@ async fn write_dashboard_official_direct(
     let gateway_url = config.gateway_base_url();
     let default_config = get_cli_default_config(db, cli_type).await?;
 
-    if current_mode == CLI_MODE_PROVIDER_DIRECT {
-        remember_current_default_provider_direct_provider(db, cli_type).await?;
-        crate::services::agent_config::remove_default_provider_direct_config(db, cli_type).await?;
-    } else if current_mode == CLI_MODE_PROXY_ROUTE
+    if current_mode == CLI_MODE_PROXY_ROUTE
         && check_cli_enabled(db, cli_type, &gateway_url).await
     {
         sync_cli_config_with_log(
@@ -826,23 +751,6 @@ async fn write_dashboard_disabled(
             )
             .await?;
         }
-        // 直连 → 停用：删除服务商配置 + 全局预设配置
-        CLI_MODE_PROVIDER_DIRECT => {
-            let default_config = get_cli_default_config(db, cli_type).await?;
-            remember_current_default_provider_direct_provider(db, cli_type).await?;
-            crate::services::agent_config::remove_default_provider_direct_config(db, cli_type)
-                .await?;
-            sync_cli_config_with_log(
-                db,
-                &log_db.0,
-                cli_type,
-                false,
-                &default_config,
-                None,
-                &config.gateway_base_url(),
-            )
-            .await?;
-        }
         // 官方 → 停用：删除直连模式写入的文件
         CLI_MODE_OFFICIAL_DIRECT => {
             remove_direct_mode_files_async(db, cli_type).await?;
@@ -885,9 +793,6 @@ async fn apply_dashboard_cli_mode(
         CLI_MODE_PROXY_ROUTE => {
             write_dashboard_proxy_route(db, config, log_db, cli_type, current_mode).await
         }
-        CLI_MODE_PROVIDER_DIRECT => {
-            write_dashboard_provider_direct(db, config, log_db, cli_type, current_mode).await
-        }
         CLI_MODE_OFFICIAL_DIRECT => {
             write_dashboard_official_direct(db, config, log_db, cli_type, current_mode).await
         }
@@ -908,15 +813,6 @@ fn validate_dashboard_mode_capability(
             if !feature.enabled || feature.operations.is_empty() {
                 return Err(crate::tr!(
                     "err.credential.agent_gateway_unsupported",
-                    agent.name
-                ));
-            }
-        }
-        CLI_MODE_PROVIDER_DIRECT => {
-            let feature = &agent.features.provider_config;
-            if !feature.enabled || feature.operations.is_empty() {
-                return Err(crate::tr!(
-                    "err.credential.agent_direct_unsupported",
                     agent.name
                 ));
             }

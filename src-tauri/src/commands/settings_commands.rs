@@ -331,58 +331,6 @@ pub async fn ensure_profile_settings(
     .await
 }
 
-async fn collect_provider_direct_rewrite_ids(db: &SqlitePool, cli_type: &str) -> Result<Vec<i64>> {
-    let mut ids = Vec::new();
-    for profile in list_provider_profile_names(db, cli_type).await? {
-        if let Some(id) = crate::services::agent_config::provider_direct_active_provider_id(
-            db, cli_type, &profile,
-        )
-        .await?
-        {
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-    }
-    Ok(ids)
-}
-
-async fn provider_direct_rewrite_providers(
-    db: &SqlitePool,
-    cli_type: &str,
-    preferred_ids: &[i64],
-) -> Result<Vec<Provider>> {
-    let mut providers = Vec::new();
-    for id in preferred_ids {
-        if let Some(provider) = sqlx::query_as::<_, Provider>(
-            "SELECT * FROM providers WHERE id = ? AND cli_type = ? AND enabled = 1",
-        )
-        .bind(id)
-        .bind(cli_type)
-        .fetch_optional(db)
-        .await
-        .map_err(|e| e.to_string())?
-        {
-            providers.push(provider);
-        }
-    }
-
-    if !providers.is_empty() {
-        return Ok(providers);
-    }
-
-    let provider = crate::services::routing::get_first_enabled_provider_for_direct(
-        db,
-        cli_type,
-        DEFAULT_PROFILE,
-    )
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| crate::tr!("err.settings.no_provider_in_default_profile"))?;
-
-    Ok(vec![provider])
-}
-
 async fn rewrite_cli_config_for_current_mode(
     db: &SqlitePool,
     log_db: &SqlitePool,
@@ -391,7 +339,6 @@ async fn rewrite_cli_config_for_current_mode(
     default_config: &str,
     previous_default_config: Option<&str>,
     gateway_url: &str,
-    provider_direct_ids: &[i64],
     proxy_was_enabled: bool,
 ) -> Result<()> {
     match mode {
@@ -405,18 +352,6 @@ async fn rewrite_cli_config_for_current_mode(
                     default_config,
                     previous_default_config,
                     gateway_url,
-                )
-                .await?;
-            }
-        }
-        CLI_MODE_PROVIDER_DIRECT => {
-            let providers =
-                provider_direct_rewrite_providers(db, cli_type, provider_direct_ids).await?;
-            for provider in providers {
-                crate::services::agent_config::write_provider_direct_config_with_previous(
-                    db,
-                    &provider,
-                    previous_default_config,
                 )
                 .await?;
             }
@@ -532,13 +467,6 @@ pub async fn update_cli_settings(
         })
         .unwrap_or(false);
 
-    let provider_direct_ids_before = if mode_before == CLI_MODE_PROVIDER_DIRECT {
-        collect_provider_direct_rewrite_ids(db.inner(), &cli_type)
-            .await
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
     let proxy_was_enabled = mode_before == CLI_MODE_PROXY_ROUTE
         && check_cli_enabled(db.inner(), &cli_type, &gateway_url).await;
 
@@ -597,7 +525,6 @@ pub async fn update_cli_settings(
             &current_default_config,
             previous_for_sync,
             &gateway_url,
-            &provider_direct_ids_before,
             proxy_was_enabled,
         )
         .await?;

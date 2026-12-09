@@ -456,107 +456,6 @@ pub async fn get_provider(db: State<'_, SqlitePool>, id: i64) -> Result<Provider
     Ok(response)
 }
 
-async fn apply_first_enabled_provider_direct(
-    db: &SqlitePool,
-    cli_type: &str,
-    profile: &str,
-) -> Result<()> {
-    let provider =
-        crate::services::routing::get_first_enabled_provider_for_direct(db, cli_type, profile)
-            .await
-            .map_err(|e| e.to_string())?;
-
-    if let Some(provider) = provider {
-        crate::services::agent_config::write_provider_direct_config(db, &provider).await?;
-        remember_default_provider_direct_provider(db, &provider, now_timestamp()).await?;
-    } else if profile == DEFAULT_PROFILE {
-        sqlx::query(
-            "UPDATE cli_settings SET last_provider_direct_provider_id = NULL, updated_at = ? WHERE cli_type = ?",
-        )
-        .bind(now_timestamp())
-        .bind(cli_type)
-        .execute(db)
-        .await
-        .map_err(map_db_error)?;
-    }
-
-    Ok(())
-}
-
-async fn refresh_provider_direct_config(db: &SqlitePool, active: &Provider) -> Result<()> {
-    crate::services::agent_config::remove_provider_direct_config_for_provider(db, active).await?;
-    apply_first_enabled_provider_direct(db, &active.cli_type, &active.profile).await
-}
-
-#[tauri::command]
-pub async fn write_provider_direct_config_command(
-    db: State<'_, SqlitePool>,
-    config: State<'_, Config>,
-    log_db: State<'_, LogDb>,
-    id: i64,
-) -> Result<ProviderResponse> {
-    let provider = sqlx::query_as::<_, Provider>("SELECT * FROM providers WHERE id = ?")
-        .bind(id)
-        .fetch_optional(db.inner())
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| crate::tr!("err.provider_cmd.not_found"))?;
-    if provider.enabled == 0 {
-        return Err(crate::tr!("err.provider_cmd.disabled_direct"));
-    }
-
-    let agent = crate::services::agent::get_agent(db.inner(), &provider.cli_type)
-        .await
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| crate::tr!("err.provider_cmd.agent_unknown", provider.cli_type))?;
-    if !agent.features.provider_config.enabled
-        || agent.features.provider_config.operations.is_empty()
-    {
-        return Err(crate::tr!(
-            "err.provider_cmd.agent_direct_unsupported",
-            agent.name
-        ));
-    }
-
-    let gateway_url = config.gateway_base_url();
-    if crate::services::agent_config::is_provider_config_applied(
-        db.inner(),
-        &provider.cli_type,
-        &gateway_url,
-        &provider.profile,
-    )
-    .await
-    {
-        let default_config = get_cli_default_config(db.inner(), &provider.cli_type).await?;
-        let write_mode = get_config_write_mode(db.inner(), &provider.cli_type).await;
-        crate::services::agent_config::sync_proxy_route_config(
-            db.inner(),
-            &provider.cli_type,
-            false,
-            &gateway_url,
-            &provider.profile,
-            &default_config,
-            None,
-            &write_mode,
-        )
-        .await?;
-    }
-
-    crate::services::agent_config::write_provider_direct_config(db.inner(), &provider).await?;
-    let now = now_timestamp();
-    remember_default_provider_direct_provider(db.inner(), &provider, now).await?;
-
-    let _ = crate::services::stats::record_system_log_event(
-        &log_db.0,
-        "provider_direct_written",
-        "logs.sysLog.provider_direct_written",
-        serde_json::json!({ "provider": provider.name }),
-    )
-    .await;
-
-    get_provider(db, id).await
-}
-
 #[tauri::command]
 pub async fn create_provider(
     db: State<'_, SqlitePool>,
@@ -667,23 +566,6 @@ pub async fn update_provider(
         .ok_or_else(|| crate::tr!("err.provider_cmd.not_found"))?;
     let provider_name = provider_before.name.clone();
     let provider_cli_type = provider_before.cli_type.clone();
-    let active_direct_provider_id =
-        crate::services::agent_config::provider_direct_active_provider_id(
-            db.inner(),
-            &provider_before.cli_type,
-            &provider_before.profile,
-        )
-        .await?;
-    let active_direct_provider = match active_direct_provider_id {
-        Some(active_id) if active_id == id => Some(provider_before.clone()),
-        Some(active_id) => sqlx::query_as::<_, Provider>("SELECT * FROM providers WHERE id = ?")
-            .bind(active_id)
-            .fetch_optional(db.inner())
-            .await
-            .map_err(|e| e.to_string())?,
-        None => None,
-    };
-    let was_direct_active = active_direct_provider_id == Some(id);
 
     // Check if model maps will be updated (before moving)
     let has_model_maps_update = input.model_maps.is_some();
@@ -718,9 +600,6 @@ pub async fn update_provider(
         .api_key
         .as_ref()
         .is_some_and(|api_key| api_key.trim() != provider_before.api_key.trim());
-    let enabled_changed = input
-        .enabled
-        .is_some_and(|enabled| enabled != (provider_before.enabled != 0));
     let custom_useragent_changed = input.custom_useragent.as_ref().is_some_and(|useragent| {
         useragent.trim()
             != provider_before
@@ -729,8 +608,7 @@ pub async fn update_provider(
                 .unwrap_or_default()
                 .trim()
     });
-    let provider_config_changed =
-        profile_changed || protocol_changed || base_url_changed || api_key_changed;
+    let _ = profile_changed;
     let model_sync_config_changed =
         protocol_changed || base_url_changed || api_key_changed || custom_useragent_changed;
 
@@ -883,13 +761,6 @@ pub async fn update_provider(
 
     tx.commit().await.map_err(|e| e.to_string())?;
 
-    if let Some(active) = active_direct_provider
-        .as_ref()
-        .filter(|_| enabled_changed || (was_direct_active && provider_config_changed))
-    {
-        refresh_provider_direct_config(db.inner(), active).await?;
-    }
-
     // Log system event (only if there were actual updates)
     if has_updates
         || has_model_maps_update
@@ -923,20 +794,6 @@ pub async fn delete_provider(
         return Ok(());
     };
     let provider_name = provider.name.clone();
-    let was_direct_active = crate::services::agent_config::provider_direct_active_provider_id(
-        db.inner(),
-        &provider.cli_type,
-        &provider.profile,
-    )
-    .await?
-        == Some(id);
-    if was_direct_active {
-        crate::services::agent_config::remove_provider_direct_config_for_provider(
-            db.inner(),
-            &provider,
-        )
-        .await?;
-    }
 
     let mut tx = db.begin().await.map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM provider_model_map WHERE provider_id = ?")
@@ -974,19 +831,7 @@ pub async fn delete_provider(
         .execute(&mut *tx)
         .await
         .map_err(map_db_error)?;
-    sqlx::query(
-        "UPDATE cli_settings SET last_provider_direct_provider_id = NULL WHERE last_provider_direct_provider_id = ?",
-    )
-    .bind(id)
-    .execute(&mut *tx)
-    .await
-    .map_err(map_db_error)?;
     tx.commit().await.map_err(|e| e.to_string())?;
-
-    if was_direct_active {
-        apply_first_enabled_provider_direct(db.inner(), &provider.cli_type, &provider.profile)
-            .await?;
-    }
 
     // Log system event
     let _ = crate::services::stats::record_system_log_event(
@@ -1005,31 +850,6 @@ async fn reorder_providers_impl(db: &SqlitePool, ids: Vec<i64>) -> Result<()> {
         return Ok(());
     }
 
-    let scope = sqlx::query_as::<_, (String, String)>(
-        "SELECT cli_type, profile FROM providers WHERE id = ?",
-    )
-    .bind(ids[0])
-    .fetch_optional(db)
-    .await
-    .map_err(|e| e.to_string())?;
-    let active_direct_provider = if let Some((cli_type, profile)) = &scope {
-        let active_id = crate::services::agent_config::provider_direct_active_provider_id(
-            db, cli_type, profile,
-        )
-        .await?;
-        if let Some(active_id) = active_id {
-            sqlx::query_as::<_, Provider>("SELECT * FROM providers WHERE id = ?")
-                .bind(active_id)
-                .fetch_optional(db)
-                .await
-                .map_err(|e| e.to_string())?
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
     // 使用 CASE WHEN 批量更新（避免 N 次单独更新）
     let case_clauses: Vec<String> = ids
         .iter()
@@ -1046,10 +866,6 @@ async fn reorder_providers_impl(db: &SqlitePool, ids: Vec<i64>) -> Result<()> {
     );
 
     sqlx::query(&sql).execute(db).await.map_err(map_db_error)?;
-
-    if let Some(active) = &active_direct_provider {
-        refresh_provider_direct_config(db, active).await?;
-    }
 
     Ok(())
 }

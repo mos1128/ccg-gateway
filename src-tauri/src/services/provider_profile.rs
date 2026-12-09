@@ -1,6 +1,4 @@
-use crate::db::models::{
-    Provider, ProviderProfileCreate, ProviderProfileRename, ProviderProfileResponse,
-};
+use crate::db::models::{ProviderProfileCreate, ProviderProfileRename, ProviderProfileResponse};
 use crate::services::routing::{normalize_profile, normalize_profile_name, DEFAULT_PROFILE};
 use crate::services::{agent, scheduler};
 use crate::time::now_timestamp;
@@ -11,7 +9,6 @@ type Result<T> = std::result::Result<T, String>;
 
 enum ActiveProfileMode {
     ProxyRoute,
-    ProviderDirect(Provider),
     None,
 }
 
@@ -24,21 +21,10 @@ async fn active_profile_mode(
     if crate::services::agent_config::is_provider_config_applied(db, cli_type, gateway_url, profile)
         .await
     {
-        return Ok(ActiveProfileMode::ProxyRoute);
+        Ok(ActiveProfileMode::ProxyRoute)
+    } else {
+        Ok(ActiveProfileMode::None)
     }
-    let Some(provider_id) =
-        crate::services::agent_config::provider_direct_active_provider_id(db, cli_type, profile)
-            .await?
-    else {
-        return Ok(ActiveProfileMode::None);
-    };
-    let provider = sqlx::query_as::<_, Provider>("SELECT * FROM providers WHERE id = ?")
-        .bind(provider_id)
-        .fetch_optional(db)
-        .await
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| crate::tr!("err.provider_profile.direct_provider_missing", provider_id))?;
-    Ok(ActiveProfileMode::ProviderDirect(provider))
 }
 
 async fn remove_profile_mode(
@@ -59,14 +45,6 @@ async fn remove_profile_mode(
                 "",
                 None,
                 "merge",
-            )
-            .await?;
-        }
-        ActiveProfileMode::ProviderDirect(provider) => {
-            let mut provider = provider.clone();
-            provider.profile = profile.to_string();
-            crate::services::agent_config::remove_provider_direct_config_for_provider(
-                db, &provider,
             )
             .await?;
         }
@@ -93,14 +71,6 @@ async fn apply_profile_mode(
                 "",
                 None,
                 "merge",
-            )
-            .await?;
-        }
-        ActiveProfileMode::ProviderDirect(provider) => {
-            let mut provider = provider.clone();
-            provider.profile = profile.to_string();
-            crate::services::agent_config::write_provider_direct_config_for_profile_rename(
-                db, &provider,
             )
             .await?;
         }

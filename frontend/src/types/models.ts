@@ -167,7 +167,7 @@ export interface AgentDiagnostic {
   occurrence_count: number
 }
 export type ProviderProfile = string
-export type CliMode = 'proxy_route' | 'provider_direct' | 'official_direct' | 'disabled'
+export type CliMode = 'proxy_route' | 'official_direct' | 'disabled'
 
 export interface ProviderProfileItem {
   cli_type: CliType

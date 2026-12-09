@@ -14,13 +14,11 @@ export default {
   },
   cliMode: {
     proxy_route: 'Route',
-    provider_direct: 'Direct',
     official_direct: 'Official',
     disabled: 'Off'
   },
   cliModeFull: {
     proxy_route: 'Proxy Route',
-    provider_direct: 'Provider Direct',
     official_direct: 'Official Direct',
     disabled: 'Disabled'
   }

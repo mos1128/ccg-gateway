@@ -8,7 +8,7 @@ Agent 模板是一个声明式 JSON 文件，用来告诉 CCG Gateway：如何�
 
 ## 1. 最小合法模板
 
-除 `remark` 和 `icon` 外，所有顶层 key 都必须出现。`features` 下的 11 个功能也必须全部出现；不支持的功能写成 `{ "enabled": false }`。
+除 `remark`、`remark_en`、`config_dir_env` 和 `icon` 外，所有顶层 key 都必须出现。`features` 下的 11 个功能也必须全部出现；不支持的功能写成 `{ "enabled": false }`。
 
 ```json
 {
@@ -46,6 +46,7 @@ Agent 模板是一个声明式 JSON 文件，用来告诉 CCG Gateway：如何�
 | `sort_order` | 大于等于 `0` 的整数 | Agent 的展示顺序；值相同时按 `id` 排序。多个 `user_agent` 同时匹配时，也会优先选择排在前面的 Agent。 |
 | `name` | 非空字符串 | 前端显示的 Agent 名称。 |
 | `remark` | 可选；非空字符串 | 显示在 Agent 列表和能力信息中，适合说明启用前提或特殊限制。没有实际信息时应省略。 |
+| `remark_en` | 可选；非空字符串 | `remark` 的英文版本；英文界面优先使用。 |
 | `icon` | 可选对象 | Agent 图标，具体 key 见下文。 |
 | `config_dir` | 非空路径字符串 | Agent 的默认配置目录。用户在 CCG 中设置的自定义目录优先。 |
 | `config_dir_env` | 可选；环境变量名 | 非空环境变量覆盖 `config_dir`，CCG 自定义目录仍优先。例如 DSH 使用 `DSH_HOME`。 |
@@ -96,7 +97,7 @@ Agent 模板是一个声明式 JSON 文件，用来告诉 CCG Gateway：如何�
 
 | 功能 key | 定义 | `enabled: true` 时还需要 |
 | --- | --- | --- |
-| `provider_config` | 写入 CCG 路由或服务商直连配置 | 非空 `operations`。 |
+| `provider_config` | 写入 CCG 网关路由配置 | 非空 `operations`。 |
 | `global_preset` | 把全局预设写入默认配置文件 | `file`、`format`。 |
 | `profiles` | 为非默认配置档案写入独立配置 | `profile_file`、非空 `operations`；同时必须启用 `provider_config`。 |
 | `official_login` | 把 CCG 托管的官方凭证写入 Agent | 非空 `operations`。 |
@@ -110,16 +111,11 @@ Agent 模板是一个声明式 JSON 文件，用来告诉 CCG Gateway：如何�
 
 ### `provider_config`
 
-`provider_config` 同时控制两种模式：
-
-- CCG 路由：写入 Gateway 地址和 Gateway Token，请求经过 CCG。
-- 服务商直连：写入服务商地址和 API Key，请求不经过 CCG。
-
-两种模式使用同一组 `operations`，运行时通过占位符写入不同内容。
+`provider_config` 用于向 Agent 的配置文件写入 CCG 网关地址和 Gateway Token，使 Agent 的请求经过 CCG 路由。
 
 | Key | 类型与可用值 | 含义与注意事项 |
 | --- | --- | --- |
-| `enabled` | `true` / `false` | 是否支持自动写入服务商配置。 |
+| `enabled` | `true` / `false` | 是否支持自动写入网关路由配置。 |
 | `operations` | operation 对象数组 | `enabled: true` 时不能为空。这里只描述默认配置档案，不能使用 Profile 占位符。 |
 
 #### 配置 operation
@@ -156,8 +152,8 @@ Agent 模板是一个声明式 JSON 文件，用来告诉 CCG Gateway：如何�
 
 | 占位符 | 运行时含义 | 可用位置 |
 | --- | --- | --- |
-| `{target.endpoint}` | 路由模式为 Gateway 地址；直连模式为服务商地址 | `value`。 |
-| `{target.token}` | 路由模式为 Gateway Token；直连模式为服务商 API Key | `value`。 |
+| `{target.endpoint}` | 当前启用的 CCG Gateway 地址 | `value`。 |
+| `{target.token}` | 当前配置档案对应的 Gateway Token | `value`。 |
 | `{agent.id}` | 当前 Agent 的 `id` | `value`。 |
 | `{profile}` | 当前非默认配置档案名称 | `profiles.profile_file`，Profile operation 的 `file`、`path`、`value`，以及启动参数。 |
 | `{profile.relative_path}` | `profile_file` 展开后的相对路径 | Profile operation 的 `file`、`path`。 |

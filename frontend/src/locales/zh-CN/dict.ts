@@ -14,13 +14,11 @@ export default {
   },
   cliMode: {
     proxy_route: '路由',
-    provider_direct: '直连',
     official_direct: '官方',
     disabled: '停用'
   },
   cliModeFull: {
     proxy_route: '中转路由',
-    provider_direct: '中转直连',
     official_direct: '官方直连',
     disabled: '停用'
   }

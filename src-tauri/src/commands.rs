@@ -6,7 +6,7 @@ use crate::db::models::{
     InstalledSkillResponse, McpCliFlag, McpConfig, McpCreate, McpResponse, McpUpdate,
     OfficialCredential, OfficialCredentialCreate, OfficialCredentialResponse,
     OfficialCredentialUpdate, PaginatedLogs, PaginatedProjects, PaginatedSessions, PluginItem,
-    ProjectInfo, PromptCliFlag, PromptCreate, PromptPreset, PromptResponse, PromptUpdate, Provider,
+    ProjectInfo, PromptCliFlag, PromptCreate, PromptPreset, PromptResponse, PromptUpdate,
     ProviderStatsResponse, RequestLogDetail, RequestLogItem, ScheduledTaskCreate,
     ScheduledTaskResponse, ScheduledTaskRun, ScheduledTaskRunItem, ScheduledTaskRunListResponse,
     ScheduledTaskUpdate, SessionInfo, SessionMessage, SkillCliFlag, SkillFavorite,
@@ -45,7 +45,6 @@ pub mod update_commands;
 type Result<T> = std::result::Result<T, String>;
 
 const CLI_MODE_PROXY_ROUTE: &str = "proxy_route";
-const CLI_MODE_PROVIDER_DIRECT: &str = "provider_direct";
 const CLI_MODE_OFFICIAL_DIRECT: &str = "official_direct";
 const CLI_MODE_DISABLED: &str = "disabled";
 
@@ -53,41 +52,9 @@ fn normalize_cli_mode(mode: &str) -> Option<&'static str> {
     match mode.trim() {
         "proxy" | CLI_MODE_PROXY_ROUTE => Some(CLI_MODE_PROXY_ROUTE),
         "direct" | CLI_MODE_OFFICIAL_DIRECT => Some(CLI_MODE_OFFICIAL_DIRECT),
-        CLI_MODE_PROVIDER_DIRECT => Some(CLI_MODE_PROVIDER_DIRECT),
         CLI_MODE_DISABLED => Some(CLI_MODE_DISABLED),
         _ => None,
     }
-}
-
-async fn remember_default_provider_direct_provider_id(
-    db: &SqlitePool,
-    cli_type: &str,
-    provider_id: i64,
-    now: i64,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE cli_settings SET last_provider_direct_provider_id = ?, updated_at = ? WHERE cli_type = ?",
-    )
-    .bind(provider_id)
-    .bind(now)
-    .bind(cli_type)
-    .execute(db)
-    .await
-    .map_err(map_db_error)?;
-
-    Ok(())
-}
-
-async fn remember_default_provider_direct_provider(
-    db: &SqlitePool,
-    provider: &Provider,
-    now: i64,
-) -> Result<()> {
-    if provider.profile != DEFAULT_PROFILE {
-        return Ok(());
-    }
-
-    remember_default_provider_direct_provider_id(db, &provider.cli_type, provider.id, now).await
 }
 
 async fn remember_last_official_credential_id(
@@ -146,19 +113,7 @@ pub async fn detect_cli_mode_from_url(
         return CLI_MODE_PROXY_ROUTE;
     }
 
-    if crate::services::agent_config::provider_direct_active_provider_id(
-        db,
-        cli_type,
-        DEFAULT_PROFILE,
-    )
-    .await
-    .unwrap_or(None)
-    .is_some()
-    {
-        return CLI_MODE_PROVIDER_DIRECT;
-    }
-
-    // 4. 匹配官方凭证
+    // 匹配官方凭证
     if matched_official_credential_id(db, cli_type)
         .await
         .unwrap_or(None)

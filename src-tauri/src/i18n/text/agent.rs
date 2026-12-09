@@ -320,14 +320,6 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
             Lang::Zh => "解析 {} 失败: {}",
             Lang::En => "Failed to parse {}: {}",
         },
-        "err.agent_config.provider_direct_unsupported" => match lang {
-            Lang::Zh => "Agent {} 不支持服务商直连模式",
-            Lang::En => "Agent {} does not support provider direct mode",
-        },
-        "err.provider_profile.direct_provider_missing" => match lang {
-            Lang::Zh => "直连服务商 {} 不存在",
-            Lang::En => "Direct provider {} does not exist",
-        },
         "err.provider_profile.cleanup_new_config_failed" => match lang {
             Lang::Zh => "清理新 Profile 配置失败: {}",
             Lang::En => "Failed to clean up the new Profile config: {}",

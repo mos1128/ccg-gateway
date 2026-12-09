@@ -815,6 +815,7 @@ pub struct CliSettingsRow {
     pub default_json_config: Option<String>,
     pub config_dir: Option<String>,
     pub config_write_mode: String,
+    #[allow(dead_code)]
     pub last_provider_direct_provider_id: Option<i64>,
     pub last_official_credential_id: Option<i64>,
     pub updated_at: i64,

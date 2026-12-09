@@ -24,14 +24,6 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
             Lang::Zh => "Agent {} 无法使用 Protocol {}",
             Lang::En => "Agent {} cannot use Protocol {}",
         },
-        "err.provider_cmd.disabled_direct" => match lang {
-            Lang::Zh => "已停用的服务商不能用于中转直连",
-            Lang::En => "A disabled provider cannot be used for provider-direct mode",
-        },
-        "err.provider_cmd.agent_direct_unsupported" => match lang {
-            Lang::Zh => "Agent {} 不支持服务商直连模式",
-            Lang::En => "Agent {} does not support provider-direct mode",
-        },
         "err.provider_cmd.agent_required" => match lang {
             Lang::Zh => "必须指定 Agent",
             Lang::En => "Agent is required",
@@ -62,19 +54,15 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
         },
         "err.credential.cli_mode_invalid" => match lang {
             Lang::Zh => {
-                "cli_mode 只能是 proxy_route / provider_direct / official_direct / disabled"
+                "cli_mode 只能是 proxy_route / official_direct / disabled"
             }
             Lang::En => {
-                "cli_mode must be one of proxy_route / provider_direct / official_direct / disabled"
+                "cli_mode must be one of proxy_route / official_direct / disabled"
             }
         },
         "err.credential.agent_gateway_unsupported" => match lang {
             Lang::Zh => "Agent {} 不支持自动写入网关配置",
             Lang::En => "Agent {} does not support automatic gateway config writes",
-        },
-        "err.credential.agent_direct_unsupported" => match lang {
-            Lang::Zh => "Agent {} 不支持服务商直连模式",
-            Lang::En => "Agent {} does not support provider-direct mode",
         },
         "err.credential.agent_official_unsupported" => match lang {
             Lang::Zh => "Agent {} 不支持托管官方凭证",

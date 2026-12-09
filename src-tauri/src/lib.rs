@@ -487,7 +487,6 @@ pub fn run() {
             commands::provider_commands::delete_provider,
             commands::provider_commands::reorder_providers,
             commands::provider_commands::reset_provider_failures,
-            commands::provider_commands::write_provider_direct_config_command,
             commands::provider_commands::test_provider_models,
             commands::pricing_commands::get_price_sync_status,
             commands::pricing_commands::sync_model_prices,

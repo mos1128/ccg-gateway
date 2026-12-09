@@ -121,7 +121,6 @@
                     <div class="profile-help">
                       <div class="tooltip-title">{{ t('dashboard.agent.modeHelpTitle') }}</div>
                       <div class="tooltip-item"><strong>{{ t('dashboard.agent.modeRouteTitle') }}</strong><span>{{ t('dashboard.agent.modeRoute') }}</span></div>
-                      <div class="tooltip-item"><strong>{{ t('dashboard.agent.modeDirectTitle') }}</strong><span>{{ t('dashboard.agent.modeDirect') }}</span></div>
                       <div class="tooltip-item"><strong>{{ t('dashboard.agent.modeOfficialTitle') }}</strong><span>{{ t('dashboard.agent.modeOfficial') }}</span></div>
                       <div class="tooltip-item"><strong>{{ t('dashboard.agent.modeDisabledTitle') }}</strong><span>{{ t('dashboard.agent.modeDisabled') }}</span></div>
                     </div>
@@ -144,7 +143,7 @@
                   </button>
                 </div>
                 <div class="v2-seg cli-modes">
-                  <div class="v2-seg-slider" :style="{ transform: `translateX(${modeOptions.findIndex(m => getCliMode(cli.type) === m.id) * 100}%)`, width: 'calc((100% - 8px) / 4)' }"></div>
+                  <div class="v2-seg-slider" :style="{ transform: `translateX(${modeOptions.findIndex(m => getCliMode(cli.type) === m.id) * 100}%)`, width: `calc((100% - 8px) / ${modeOptions.length})` }"></div>
                   <button
                     v-for="m in modeOptions"
                     :key="m.id"
@@ -322,13 +321,11 @@ const featureLabels = computed(() => ({
 const featureKeys = Object.keys(featureLabels.value) as AgentFeatureName[]
 const modeOptions = computed<{ id: CliMode; label: string }[]>(() => [
   { id: 'proxy_route', label: t('dict.cliMode.proxy_route') },
-  { id: 'provider_direct', label: t('dict.cliMode.provider_direct') },
   { id: 'official_direct', label: t('dict.cliMode.official_direct') },
   { id: 'disabled', label: t('dict.cliMode.disabled') }
 ])
 const modeLabels = computed<Record<CliMode, string>>(() => ({
   proxy_route: t('dict.cliModeFull.proxy_route'),
-  provider_direct: t('dict.cliModeFull.provider_direct'),
   official_direct: t('dict.cliModeFull.official_direct'),
   disabled: t('dict.cliModeFull.disabled')
 }))
@@ -372,7 +369,7 @@ function isModeDisabled(cli: CliType, mode: CliMode) {
   const agent = agentStore.get(cli)
   if (!agent) return true
   if (mode === 'disabled') return false
-  if (mode === 'proxy_route' || mode === 'provider_direct') {
+  if (mode === 'proxy_route') {
     const feature = agent.features.provider_config
     return !feature.enabled || !feature.operations.length
   }
@@ -381,7 +378,6 @@ function isModeDisabled(cli: CliType, mode: CliMode) {
 }
 function disabledModeMessage(mode: CliMode) {
   if (mode === 'proxy_route') return t('dashboard.agent.unsupportedRoute')
-  if (mode === 'provider_direct') return t('dashboard.agent.unsupportedDirect')
   if (mode === 'official_direct') return t('dashboard.agent.unsupportedOfficial')
   return t('dashboard.agent.modeUnavailable')
 }

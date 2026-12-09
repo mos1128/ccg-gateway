@@ -1,5 +1,5 @@
 use crate::config::shrink_home_path;
-use crate::db::models::{AgentInfo, ConfigFormat, ConfigOperation, Provider};
+use crate::db::models::{AgentInfo, ConfigFormat, ConfigOperation};
 use crate::services::agent;
 use crate::services::cli_config::{get_cli_config_dir_path, resolve_cli_config_file_from_dir};
 use crate::services::config_patch::{self, PatchContext};
@@ -367,14 +367,6 @@ fn gateway_context(agent_id: &str, profile: &str, gateway_endpoint: &str) -> Pat
     }
 }
 
-fn provider_context(provider: &Provider) -> PatchContext {
-    PatchContext {
-        target_endpoint: provider.base_url.trim().trim_end_matches('/').to_string(),
-        target_token: provider.api_key.trim().to_string(),
-        agent_id: provider.cli_type.clone(),
-    }
-}
-
 async fn resolved_agent(db: &SqlitePool, agent_id: &str) -> Result<AgentInfo, String> {
     agent::get_agent(db, agent_id)
         .await
@@ -707,18 +699,6 @@ async fn operation_groups_applied(groups: &[OperationGroup], context: &PatchCont
     true
 }
 
-async fn cli_preset_settings(db: &SqlitePool, agent_id: &str) -> Result<(String, String), String> {
-    Ok(sqlx::query_as::<_, (Option<String>, String)>(
-        "SELECT default_json_config, config_write_mode FROM cli_settings WHERE cli_type = ?",
-    )
-    .bind(agent_id)
-    .fetch_optional(db)
-    .await
-    .map_err(|error| error.to_string())?
-    .map(|(preset, mode)| (preset.unwrap_or_default(), mode))
-    .unwrap_or_else(|| (String::new(), "merge".to_string())))
-}
-
 pub async fn sync_global_preset(
     db: &SqlitePool,
     agent_id: &str,
@@ -922,193 +902,4 @@ pub async fn is_provider_config_applied(
         &gateway_context(agent_id, profile, gateway_endpoint),
     )
     .await
-}
-
-async fn write_provider_direct_config_impl(
-    db: &SqlitePool,
-    provider: &Provider,
-    previous_preset: Option<&str>,
-    write_mode_override: Option<&str>,
-) -> Result<Vec<PathBuf>, String> {
-    let resolved = resolved_agent(db, &provider.cli_type).await?;
-    crate::services::dsh_config::clean_legacy_config(db, &resolved).await?;
-    let feature = &resolved.features.provider_config;
-    if !feature.enabled {
-        return Err(crate::tr!(
-            "err.agent_config.provider_direct_unsupported",
-            resolved.name
-        ));
-    }
-    let operations = resolve_profile_operations(&resolved, &provider.profile)?;
-    let config_dir = get_cli_config_dir_path(db, &provider.cli_type).await;
-    let mut groups = group_operations(&config_dir, &operations)?;
-    let (current_preset, stored_write_mode) = cli_preset_settings(db, &provider.cli_type).await?;
-    let write_mode = write_mode_override.unwrap_or(&stored_write_mode);
-    let presets = preset_targets(
-        &resolved,
-        &config_dir,
-        &provider.profile,
-        &current_preset,
-        previous_preset,
-    )?;
-    for preset in &presets {
-        ensure_group(&mut groups, &preset.path, preset.format)?;
-    }
-    apply_enabled_groups(&groups, &provider_context(provider), &presets, write_mode).await
-}
-
-pub async fn write_provider_direct_config_with_previous(
-    db: &SqlitePool,
-    provider: &Provider,
-    previous_preset: Option<&str>,
-) -> Result<Vec<PathBuf>, String> {
-    write_provider_direct_config_impl(db, provider, previous_preset, None).await
-}
-
-pub async fn write_provider_direct_config(
-    db: &SqlitePool,
-    provider: &Provider,
-) -> Result<Vec<PathBuf>, String> {
-    write_provider_direct_config_with_previous(db, provider, None).await
-}
-
-pub async fn write_provider_direct_config_for_profile_rename(
-    db: &SqlitePool,
-    provider: &Provider,
-) -> Result<Vec<PathBuf>, String> {
-    write_provider_direct_config_impl(db, provider, None, Some("merge")).await
-}
-
-pub async fn remove_provider_direct_config_for_provider(
-    db: &SqlitePool,
-    provider: &Provider,
-) -> Result<Vec<PathBuf>, String> {
-    let resolved = resolved_agent(db, &provider.cli_type).await?;
-    let feature = &resolved.features.provider_config;
-    if !feature.enabled {
-        return Ok(Vec::new());
-    }
-
-    let operations = resolve_profile_operations(&resolved, &provider.profile)?;
-    let config_dir = get_cli_config_dir_path(db, &provider.cli_type).await;
-    let groups = group_operations(&config_dir, &operations)?;
-    safely_remove_groups(&groups, &provider_context(provider), &[]).await
-}
-
-async fn providers_for_profile(
-    db: &SqlitePool,
-    agent_id: &str,
-    profile: &str,
-) -> Result<Vec<Provider>, String> {
-    sqlx::query_as::<_, Provider>(
-        "SELECT * FROM providers WHERE cli_type = ? AND profile = ? ORDER BY sort_order, id",
-    )
-    .bind(agent_id)
-    .bind(profile)
-    .fetch_all(db)
-    .await
-    .map_err(|error| error.to_string())
-}
-
-pub async fn provider_direct_active_provider_id(
-    db: &SqlitePool,
-    agent_id: &str,
-    profile: &str,
-) -> Result<Option<i64>, String> {
-    let resolved = resolved_agent(db, agent_id).await?;
-    let feature = &resolved.features.provider_config;
-    if !feature.enabled {
-        return Ok(None);
-    }
-    let operations = resolve_profile_operations(&resolved, profile)?;
-    let config_dir = get_cli_config_dir_path(db, agent_id).await;
-    let groups = group_operations(&config_dir, &operations)?;
-    for provider in providers_for_profile(db, agent_id, profile).await? {
-        if operation_groups_applied(&groups, &provider_context(&provider)).await {
-            return Ok(Some(provider.id));
-        }
-    }
-    Ok(None)
-}
-
-async fn any_target_value_applied(groups: &[OperationGroup], context: &PatchContext) -> bool {
-    for group in groups {
-        let Ok(content) = tokio::fs::read_to_string(&group.path).await else {
-            continue;
-        };
-        for operation in &group.operations {
-            if !operation
-                .value
-                .as_ref()
-                .is_some_and(|value| value.to_string().contains("{target."))
-            {
-                continue;
-            }
-            if config_patch::operations_applied(
-                group.format,
-                &content,
-                std::slice::from_ref(operation),
-                context,
-            )
-            .unwrap_or(false)
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-async fn remembered_default_provider(
-    db: &SqlitePool,
-    agent_id: &str,
-) -> Result<Option<Provider>, String> {
-    sqlx::query_as::<_, Provider>(
-        r#"
-        SELECT p.*
-        FROM providers p
-        JOIN cli_settings c ON c.cli_type = p.cli_type
-        WHERE p.id = c.last_provider_direct_provider_id
-          AND p.cli_type = ?
-          AND p.profile = ?
-        "#,
-    )
-    .bind(agent_id)
-    .bind(DEFAULT_PROFILE)
-    .fetch_optional(db)
-    .await
-    .map_err(|error| error.to_string())
-}
-
-pub async fn remove_default_provider_direct_config(
-    db: &SqlitePool,
-    agent_id: &str,
-) -> Result<Vec<PathBuf>, String> {
-    let resolved = resolved_agent(db, agent_id).await?;
-    let feature = &resolved.features.provider_config;
-    if !feature.enabled {
-        return Ok(Vec::new());
-    }
-
-    let config_dir = get_cli_config_dir_path(db, agent_id).await;
-    let operations = resolve_profile_operations(&resolved, DEFAULT_PROFILE)?;
-    let groups = group_operations(&config_dir, &operations)?;
-    let providers = providers_for_profile(db, agent_id, DEFAULT_PROFILE).await?;
-    let mut selected = None;
-    for provider in providers {
-        let context = provider_context(&provider);
-        if operation_groups_applied(&groups, &context).await
-            || any_target_value_applied(&groups, &context).await
-        {
-            selected = Some(provider);
-            break;
-        }
-    }
-    if selected.is_none() {
-        selected = remembered_default_provider(db, agent_id).await?;
-    }
-    let Some(provider) = selected else {
-        return Ok(Vec::new());
-    };
-    safely_remove_groups(&groups, &provider_context(&provider), &[]).await
 }
