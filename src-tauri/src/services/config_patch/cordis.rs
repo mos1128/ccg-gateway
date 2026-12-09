@@ -1,5 +1,7 @@
 use super::{yaml, ResolvedOperation};
+use crate::db::models::ConfigOperationKind;
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 use std::ops::Range;
 
 const START: &str = "# >>> CCG Gateway Cordis Config >>>";
@@ -131,6 +133,14 @@ fn write(content: &str, configs: &Value) -> Result<String, String> {
         if !rendered.is_empty() && tail.lines().any(|line| line.starts_with("- ")) {
             return write(&format!("{}{}", &content[..range.start], tail), configs);
         }
+        let tail = if rendered.is_empty()
+            && content[..range.start].ends_with('\n')
+            && tail.starts_with(newline)
+        {
+            &tail[newline.len()..]
+        } else {
+            tail
+        };
         format!("{}{}{}", &content[..range.start], rendered, tail)
     } else if rendered.is_empty() {
         return Ok(content.to_string());
@@ -204,12 +214,160 @@ pub(super) fn applied(content: &str, operations: &[ResolvedOperation]) -> Result
     Ok(true)
 }
 
+fn yaml_to_safe_json(value: &serde_yaml::Value) -> Option<Value> {
+    match value {
+        serde_yaml::Value::Null => Some(Value::Null),
+        serde_yaml::Value::Bool(flag) => Some(Value::Bool(*flag)),
+        serde_yaml::Value::Number(number) => {
+            if let Some(int) = number.as_i64() {
+                Some(Value::Number(int.into()))
+            } else if let Some(uint) = number.as_u64() {
+                Some(Value::Number(uint.into()))
+            } else {
+                number
+                    .as_f64()
+                    .and_then(serde_json::Number::from_f64)
+                    .map(Value::Number)
+            }
+        }
+        serde_yaml::Value::String(text) => Some(Value::String(text.clone())),
+        serde_yaml::Value::Sequence(items) => Some(Value::Array(
+            items.iter().filter_map(yaml_to_safe_json).collect(),
+        )),
+        serde_yaml::Value::Mapping(mapping) => {
+            let mut object = Map::new();
+            for (key, item) in mapping {
+                let Some(key) = key.as_str() else {
+                    continue;
+                };
+                if let Some(converted) = yaml_to_safe_json(item) {
+                    object.insert(key.to_string(), converted);
+                }
+            }
+            Some(Value::Object(object))
+        }
+        serde_yaml::Value::Tagged(_) => None,
+    }
+}
+
+fn merge_json_objects(target: &mut Map<String, Value>, incoming: &Map<String, Value>) {
+    for (key, value) in incoming {
+        match (target.get_mut(key), value.as_object()) {
+            (Some(Value::Object(existing)), Some(incoming_obj)) => {
+                merge_json_objects(existing, incoming_obj);
+            }
+            _ => {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+fn prune_equal_unmanaged(target: &mut Map<String, Value>, unmanaged: &Map<String, Value>) {
+    let keys: Vec<String> = target.keys().cloned().collect();
+    for key in keys {
+        let Some(unmanaged_val) = unmanaged.get(&key) else {
+            continue;
+        };
+        let remove = match (target.get_mut(&key), unmanaged_val.as_object()) {
+            (Some(Value::Object(cur_obj)), Some(unm_obj)) => {
+                prune_equal_unmanaged(cur_obj, unm_obj);
+                cur_obj.is_empty()
+            }
+            (Some(current), _) => current == unmanaged_val,
+            _ => false,
+        };
+        if remove {
+            target.remove(&key);
+        }
+    }
+}
+
+fn unmanaged_configs(content: &str) -> Result<Map<String, Value>, String> {
+    let outside = match block(content)? {
+        Some((range, _)) => format!("{}{}", &content[..range.start], &content[range.end..]),
+        None => content.to_string(),
+    };
+    let root = document(&outside)?;
+    let Some(rows) = root.as_sequence() else {
+        return Ok(Map::new());
+    };
+
+    let mut configs = Map::new();
+    for row in rows {
+        let Some(mapping) = row.as_mapping() else {
+            continue;
+        };
+        let Some(id) = mapping
+            .get(serde_yaml::Value::String("id".to_string()))
+            .and_then(serde_yaml::Value::as_str)
+        else {
+            continue;
+        };
+        let Some(config_yaml) = mapping.get(serde_yaml::Value::String("config".to_string()))
+        else {
+            continue;
+        };
+        let Some(Value::Object(config_obj)) = yaml_to_safe_json(config_yaml) else {
+            continue;
+        };
+        match configs.get_mut(id) {
+            Some(Value::Object(existing)) => merge_json_objects(existing, &config_obj),
+            _ => {
+                configs.insert(id.to_string(), Value::Object(config_obj));
+            }
+        }
+    }
+    Ok(configs)
+}
+
 pub(super) fn patch(content: &str, operations: &[ResolvedOperation]) -> Result<String, String> {
-    let current = yaml::to_string(&configs(content)?)?;
+    let mut base = configs(content)?
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let unmanaged = unmanaged_configs(content)?;
+    let has_set_op = operations
+        .iter()
+        .any(|operation| operation.kind == ConfigOperationKind::Set);
+
+    if has_set_op {
+        let target_ids: HashSet<&str> = operations
+            .iter()
+            .filter(|operation| operation.kind == ConfigOperationKind::Set)
+            .filter_map(|operation| operation.path.first().map(String::as_str))
+            .collect();
+        for id in target_ids {
+            let Some(Value::Object(unmanaged_obj)) = unmanaged.get(id) else {
+                continue;
+            };
+            let mut merged = unmanaged_obj.clone();
+            if let Some(Value::Object(existing_managed)) = base.get(id) {
+                merge_json_objects(&mut merged, existing_managed);
+            }
+            base.insert(id.to_string(), Value::Object(merged));
+        }
+    }
+
+    let current = yaml::to_string(&Value::Object(base))?;
     let patched = yaml::patch(&current, operations)?;
-    let configs = yaml::parse_object(&patched, "Cordis config")?;
-    validate(&configs)?;
-    write(content, &configs)
+    let mut next_configs = yaml::parse_object(&patched, "Cordis config")?;
+
+    if !has_set_op {
+        if let Some(next_obj) = next_configs.as_object_mut() {
+            for (id, unmanaged_val) in &unmanaged {
+                if let (Some(Value::Object(cur_obj)), Some(unm_obj)) =
+                    (next_obj.get_mut(id), unmanaged_val.as_object())
+                {
+                    prune_equal_unmanaged(cur_obj, unm_obj);
+                }
+            }
+            next_obj.retain(|_, val| !val.as_object().is_some_and(Map::is_empty));
+        }
+    }
+
+    validate(&next_configs)?;
+    write(content, &next_configs)
 }
 
 fn validate(configs: &Value) -> Result<(), String> {
@@ -481,5 +639,66 @@ mod tests {
             serde_yaml::from_str::<Value>(&disabled).unwrap(),
             serde_yaml::from_str::<Value>(original).unwrap()
         );
+    }
+
+    #[test]
+    fn preserves_unmanaged_providers_on_apply_and_restores_verbatim_on_remove() {
+        let (agent, context) = fixture();
+        let operations: Vec<_> = agent
+            .features
+            .provider_config
+            .operations
+            .into_iter()
+            .filter(|op| op.format == ConfigFormat::CordisYaml)
+            .collect();
+        let original = concat!(
+            "# User Cordis config\n",
+            "- id: llm-pi-ai\n",
+            "  config:\n",
+            "    providers:\n",
+            "      ollama:\n",
+            "        baseURL: http://127.0.0.1:11434/v1\n",
+            "      openai:\n",
+            "        baseURL: https://user-old.example/v1\n",
+            "      customJs: !!js '() => true'\n",
+            "- id: ui-settings\n",
+            "  config:\n",
+            "    theme: !!js 'dark'\n",
+        );
+
+        let enabled =
+            config_patch::patch_content(ConfigFormat::CordisYaml, original, &operations, &context)
+                .unwrap();
+        assert!(config_patch::operations_applied(
+            ConfigFormat::CordisYaml,
+            &enabled,
+            &operations,
+            &context
+        )
+        .unwrap());
+
+        let managed = configs(&enabled).unwrap();
+        assert_eq!(
+            managed["llm-pi-ai"]["providers"]["ollama"]["baseURL"],
+            "http://127.0.0.1:11434/v1"
+        );
+        assert_eq!(
+            managed["llm-pi-ai"]["providers"]["openai"]["baseURL"],
+            context.target_endpoint
+        );
+        assert_eq!(
+            managed["llm-pi-ai"]["providers"]["google"]["baseURL"],
+            context.target_endpoint
+        );
+        assert!(managed.get("ui-settings").is_none());
+
+        let disabled = config_patch::safely_remove_operations(
+            ConfigFormat::CordisYaml,
+            &enabled,
+            &operations,
+            &context,
+        )
+        .unwrap();
+        assert_eq!(disabled, original);
     }
 }
