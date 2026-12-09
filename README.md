@@ -3,7 +3,7 @@
 中文 | [English](README-en.md)
 
 <div align="center">
-<strong>智能 AI 模型网关 | 统一代理 · 直连写入 · 智能故障转移 · 精准计费</strong>
+<strong>智能 AI 模型网关 | 统一代理 · 协议转换 · 智能故障转移 · 精准计费</strong>
 
 [![Rust](https://img.shields.io/badge/Rust-1.80+-orange.svg)](https://www.rust-lang.org/)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0+-blue.svg)](https://tauri.app/)
@@ -102,7 +102,7 @@ CCG Gateway 是一款面向 Claude Code、Codex、OpenCode、Kimi Code、ZCode�
 
 - 支持多个账号的凭证配置，支持一键读取已登录信息；Claude Code 使用 `~/.claude/.credentials.json`，Pi 使用 `~/.pi/agent/auth.json`。
 - DeepSeek Harness 可读取桌面版 / CLI 共用的 `~/.dsh/.credentials.yaml`，只保存官方账号授权记录，切换时保留网关密钥、浏览器会话及设备标识。默认跟随 CCG 进程的 `DSH_HOME`，CCG 自定义配置目录优先。
-- 新版 DSH 的网关配置和全局预设写入各 profile 的 `profiles/<name>/cordis.patch.yml`（同时覆盖 `desktop`、`web`，升级时迁移并清理根目录旧管理块），接管原生 DeepSeek 路由和 `llm-pi-ai` 的 openai / anthropic 路由，密钥写入 `refs.CCG_GATEWAY_API_KEY`；覆盖模式保留其他凭证、MCP 和用户补丁。切换模式时清理旧版迁移留下的 CCG 路由字段。
+- 新版 DSH 的网关配置和全局预设写入各 profile 的 `profiles/<name>/cordis.patch.yml`（同时覆盖 `desktop`、`web`，升级时迁移并清理根目录旧管理块），接管原生 DeepSeek 路由和 `llm-pi-ai` 的 openai / anthropic / google（Gemini）路由，密钥写入 `refs.CCG_GATEWAY_API_KEY`；写入时自动保留管理块外的非受管服务商，覆盖模式保留其他凭证、MCP 和用户补丁。切换模式时清理旧版迁移留下的 CCG 路由字段。
 - 支持拖拽快速切换当前使用的账号凭证。
 - 官方账号不通过网关转发，规避账号风控。
 
