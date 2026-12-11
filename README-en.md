@@ -15,7 +15,7 @@
 
 ## 📖 Introduction
 
-CCG Gateway is a desktop management tool for Agents including Claude Code, Codex, OpenCode, Kimi Code, ZCode, Grok Build, Pi, Oh My Pi, DeepSeek Harness, and Antigravity, integrating an intelligent gateway, account management, and configuration management.
+CCG Gateway is a desktop management tool for Agents including Claude Code, Codex, OpenCode, Kimi Code, ZCode, Grok Build, Pi, Oh My Pi, DeepSeek Harness, Antigravity, and WorkBuddy, integrating an intelligent gateway, account management, and configuration management.
 
 This project was initiated based on the author's actual needs to solve various pain points encountered during usage. Several open-source projects were referenced during development, see [Acknowledgments](#-acknowledgments) for details.
 
@@ -23,7 +23,7 @@ This project was initiated based on the author's actual needs to solve various p
 
 ## ✨ Highlights
 
-- 🧩 **Multi-Agent Management** - 10 built-in Agent templates, plus custom templates for onboarding new Agents
+- 🧩 **Multi-Agent Management** - 11 built-in Agent templates, plus custom templates for onboarding new Agents
 - 🔌 **Multi-Protocol Routing** - Supports four endpoint types: Anthropic Messages / OpenAI Chat / OpenAI Responses / Gemini generateContent
 - 🔄 **Protocol Translation** - Anthropic Messages / OpenAI Chat / OpenAI Responses convert to one another, so an Agent can use providers that speak a different protocol
 - 🔀 **Failover** - On upstream failure, automatic retries, provider switching, and escalating breaker cooldowns — invisible to the user
@@ -80,6 +80,7 @@ This project was initiated based on the author's actual needs to solve various p
 - The OpenCode template supports the V2 configuration layout (covering `openai` / `anthropic` / `google` routes); V1 users should upgrade OpenCode or use a user template. Pi, OMP, and DeepSeek Harness also route Gemini (`google`) natively, and Kimi Code preconfigures gateway models without requiring manual `/provider` setup.
 - ZCode writes the desktop `v2/config.json`; close the ZCode desktop app before applying to avoid its in-memory state overwriting the config.
 - The Antigravity template manages MCP (`~/.gemini/config/mcp_config.json`), Skills (`~/.gemini/config/skills`), global prompts (`~/.gemini/AGENTS.md`), and read-only session history shared by Antigravity App and CLI; it does not proxy model requests.
+- The WorkBuddy template manages WorkBuddy's MCP (`~/.workbuddy/mcp.json`), Skills (`~/.workbuddy/skills`), global prompts (`~/.workbuddy/CODEBUDDY.md`), and read-only session history; it does not proxy model requests.
 
 ### Relay Providers
 

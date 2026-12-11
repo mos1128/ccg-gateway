@@ -165,7 +165,7 @@ const activeCliType = computed({
 })
 const sessionReadOnly = computed(() => {
   const adapter = agentStore.get(activeCliType.value)?.features.sessions.adapter
-  return ['opencode', 'zcode', 'dsh', 'antigravity'].includes(adapter || '')
+  return ['opencode', 'zcode', 'dsh', 'antigravity', 'workbuddy'].includes(adapter || '')
 })
 const currentProject = computed(() => sessionStore.currentProject)
 const sessionSearchQuery = ref('')

@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "workbuddy",
+  "sort_order": 110,
+  "name": "WorkBuddy",
+  "remark": "管理 WorkBuddy 的 MCP（~/.workbuddy/mcp.json，新增或修改后首次使用需在客户端确认信任）、Skills（~/.workbuddy/skills）、全局提示词（~/.workbuddy/CODEBUDDY.md）以及只读会话追溯；模型请求不经过 CCG 网关转发。",
+  "remark_en": "Manages WorkBuddy MCP (~/.workbuddy/mcp.json; newly added or modified servers require trust approval in WorkBuddy on first use), Skills (~/.workbuddy/skills), global prompts (~/.workbuddy/CODEBUDDY.md), and read-only session history; model requests do not route through CCG Gateway.",
+  "icon": {
+    "view_box": "0 0 48 48",
+    "linear_gradient": [
+      { "offset": 0, "color": "#0EC7A8" },
+      { "offset": 1, "color": "#00C885" }
+    ],
+    "paths": [
+      {
+        "fill": "linear_gradient",
+        "d": "M10.36 0H37.64A10.36 10.36 0 0 1 48 10.36V37.64A10.36 10.36 0 0 1 37.64 48H10.36A10.36 10.36 0 0 1 0 37.64V10.36A10.36 10.36 0 0 1 10.36 0Z"
+      },
+      {
+        "fill": "#FFFFFF",
+        "fill_rule": "evenodd",
+        "d": "M 6.11 20.2 C 5.95 19.4 5.96 19.05 6.16 18.78 C 6.29 18.62 6.69 18.46 7.18 18.37 C 8.41 18.15 11.1 18.35 14.09 18.88 L 14.41 18.93 L 15.09 18.33 C 16.22 17.32 16.97 16.76 18.36 15.89 C 19.81 14.99 21.44 14.24 23.28 13.65 L 23.87 13.46 L 24.2 12.61 C 25.36 9.55 26.55 7.29 27.4 6.54 C 27.69 6.27 27.71 6.26 27.92 6.25 C 28.27 6.23 28.58 6.39 29.12 6.88 C 30.39 8.03 32.15 10.39 33.24 12.4 L 33.66 13.19 L 34.26 13.48 C 34.83 13.77 35.78 14.37 36.17 14.69 C 36.35 14.84 36.38 14.84 36.56 14.77 C 37.4 14.44 38.6 14.88 39.66 15.89 C 40.61 16.8 41.52 18.36 41.87 19.67 C 41.92 19.87 41.99 20.33 42.01 20.66 C 42.09 21.84 41.72 22.78 40.99 23.2 C 40.84 23.29 40.83 23.31 40.83 23.68 C 40.87 25.45 40.39 27.21 39.44 28.93 C 38.36 30.85 36.44 32.85 33.84 34.73 C 32.45 35.74 29.14 37.67 27.65 38.34 C 24.08 39.95 21.21 40.57 18.72 40.26 C 17.24 40.08 15.55 39.5 14.56 38.83 C 14.3 38.65 14.26 38.64 14.06 38.7 C 12.99 39 11.6 38.37 10.41 37.06 C 9.94 36.53 9.18 35.24 8.93 34.55 C 8.36 32.94 8.47 31.48 9.23 30.61 C 9.43 30.38 9.44 30.37 9.39 29.99 C 9.32 29.38 9.29 28.46 9.32 27.87 L 9.35 27.32 L 8.52 25.86 C 7.24 23.58 6.43 21.67 6.11 20.2 Z M 13.37 30.72 C 13.57 31.32 13.95 31.98 14.71 33.29 C 15.47 34.61 15.85 35.26 16.27 35.74 C 17.99 37.7 20.71 38.43 23.18 37.6 C 23.79 37.39 24.44 37.01 25.76 36.25 L 33.31 31.89 C 34.62 31.14 35.28 30.76 35.76 30.33 C 37.71 28.61 38.44 25.89 37.61 23.42 C 37.4 22.81 37.03 22.16 36.27 20.85 C 35.51 19.53 35.13 18.88 34.71 18.39 C 32.99 16.44 30.26 15.71 27.8 16.54 C 27.19 16.75 26.53 17.13 25.22 17.89 L 17.67 22.24 C 16.36 23 15.7 23.38 15.22 23.81 C 13.27 25.53 12.54 28.25 13.37 30.72 Z"
+      },
+      {
+        "fill": "#FFFFFF",
+        "d": "M 19.69 26.78 Q 20.22 26.47 20.82 26.63 Q 21.42 26.79 21.73 27.32 L 23.33 30.1 Q 23.64 30.64 23.48 31.24 Q 23.32 31.83 22.79 32.14 Q 22.25 32.45 21.66 32.29 Q 21.06 32.13 20.75 31.6 L 19.14 28.81 Q 18.83 28.28 18.99 27.68 Q 19.15 27.08 19.69 26.78 Z"
+      },
+      {
+        "fill": "#FFFFFF",
+        "d": "M 27.74 22.13 Q 28.27 21.82 28.87 21.98 Q 29.47 22.14 29.77 22.68 L 31.38 25.46 Q 31.69 25.99 31.53 26.59 Q 31.37 27.19 30.83 27.49 Q 30.3 27.8 29.7 27.64 Q 29.11 27.48 28.8 26.95 L 27.19 24.17 Q 26.88 23.63 27.04 23.04 Q 27.2 22.44 27.74 22.13 Z"
+      }
+    ]
+  },
+  "config_dir": "~/.workbuddy",
+  "config_dir_env": "WORKBUDDY_CONFIG_DIR",
+  "user_agent": ["workbuddy"],
+  "protocols": ["openai_chat", "openai_responses"],
+  "features": {
+    "provider_config": { "enabled": false },
+    "global_preset": { "enabled": false },
+    "profiles": { "enabled": false },
+    "official_login": { "enabled": false },
+    "model_mapping": { "enabled": false },
+    "token_usage": { "enabled": false },
+    "skills": { "enabled": true, "directory": "skills" },
+    "mcp": {
+      "enabled": true,
+      "file": "mcp.json",
+      "format": "json",
+      "servers_path": ["mcpServers"]
+    },
+    "sessions": { "enabled": true, "adapter": "workbuddy" },
+    "prompts": { "enabled": true, "file": "CODEBUDDY.md" }
+  }
+}

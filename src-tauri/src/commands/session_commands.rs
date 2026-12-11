@@ -2043,6 +2043,7 @@ async fn session_adapter(db: &SqlitePool, agent_id: &str) -> Result<String> {
             | "omp"
             | "dsh"
             | "antigravity"
+            | "workbuddy"
     ) {
         return Err(crate::tr!("err.session.adapter_unsupported", adapter));
     }
@@ -5689,6 +5690,709 @@ async fn get_antigravity_messages(
     .await
 }
 
+// ==================== WorkBuddy 会话适配（只读） ====================
+//
+// WorkBuddy 数据布局（~/.workbuddy/，可通过 WORKBUDDY_CONFIG_DIR 覆盖）：
+//   workbuddy.db                       # SQLite 元数据（sessions 表：id/cwd/title/custom_title/deleted_at/updated_at）
+//   projects/<encoded-cwd>/<id>.jsonl  # 完整会话事件流（message / reasoning / function_call / function_call_result）
+
+#[derive(Debug, Clone)]
+struct WorkbuddyDbSessionMeta {
+    cwd: String,
+    title: String,
+    custom_title: String,
+    deleted: bool,
+    updated_at_secs: f64,
+}
+
+fn workbuddy_is_safe_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && !value.contains('/')
+        && !value.contains('\\')
+        && !value.contains('\0')
+}
+
+fn workbuddy_normalize_timestamp_secs(raw: i64) -> i64 {
+    if raw > 1_000_000_000_000 {
+        raw / 1000
+    } else {
+        raw
+    }
+}
+
+fn workbuddy_normalize_timestamp_f64(raw: i64) -> f64 {
+    if raw <= 0 {
+        0.0
+    } else if raw > 1_000_000_000_000 {
+        raw as f64 / 1000.0
+    } else {
+        raw as f64
+    }
+}
+
+async fn workbuddy_load_db_sessions(
+    base_dir: &std::path::Path,
+) -> std::collections::HashMap<String, WorkbuddyDbSessionMeta> {
+    let mut map = std::collections::HashMap::new();
+    let db_path = base_dir.join("workbuddy.db");
+    if !db_path.is_file() {
+        return map;
+    }
+
+    let options = SqliteConnectOptions::new()
+        .filename(&db_path)
+        .read_only(true)
+        .create_if_missing(false);
+    let Ok(mut connection) = SqliteConnection::connect_with(&options).await else {
+        return map;
+    };
+
+    let has_table = sqlx::query_scalar::<_, String>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
+    )
+    .fetch_optional(&mut connection)
+    .await
+    .ok()
+    .flatten();
+    if has_table.is_none() {
+        return map;
+    }
+
+    let Ok(col_rows) = sqlx::query_as::<_, (i64, String)>(
+        "SELECT cid, name FROM pragma_table_info('sessions')",
+    )
+    .fetch_all(&mut connection)
+    .await
+    else {
+        return map;
+    };
+    let columns: std::collections::HashSet<String> =
+        col_rows.into_iter().map(|(_, name)| name).collect();
+    if !columns.contains("id") {
+        return map;
+    }
+
+    let cwd_col = if columns.contains("cwd") {
+        "COALESCE(cwd, '')"
+    } else {
+        "''"
+    };
+    let title_col = if columns.contains("title") {
+        "COALESCE(title, '')"
+    } else {
+        "''"
+    };
+    let custom_title_col = if columns.contains("custom_title") {
+        "COALESCE(custom_title, '')"
+    } else {
+        "''"
+    };
+    let deleted_col = if columns.contains("deleted_at") {
+        "CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END"
+    } else {
+        "0"
+    };
+    let updated_col = if columns.contains("updated_at") {
+        "COALESCE(updated_at, 0)"
+    } else {
+        "0"
+    };
+
+    let sql = format!(
+        "SELECT id, {cwd_col}, {title_col}, {custom_title_col}, {deleted_col}, {updated_col} FROM sessions"
+    );
+    let Ok(rows) =
+        sqlx::query_as::<_, (String, String, String, String, i64, i64)>(&sql)
+            .fetch_all(&mut connection)
+            .await
+    else {
+        return map;
+    };
+
+    for (id, cwd, title, custom_title, deleted_flag, updated_at) in rows {
+        map.insert(
+            id,
+            WorkbuddyDbSessionMeta {
+                cwd,
+                title,
+                custom_title,
+                deleted: deleted_flag != 0,
+                updated_at_secs: workbuddy_normalize_timestamp_f64(updated_at),
+            },
+        );
+    }
+    map
+}
+
+fn workbuddy_split_user_text(raw: &str) -> (Vec<String>, String) {
+    let mut reminders = Vec::new();
+    let mut remainder = String::new();
+    let mut rest = raw;
+
+    while let Some(start) = rest.find("<system-reminder") {
+        remainder.push_str(&rest[..start]);
+        let after_start = &rest[start..];
+        if let Some(end_offset) = after_start.find("</system-reminder>") {
+            let end = end_offset + "</system-reminder>".len();
+            let block = after_start[..end].trim();
+            if !block.is_empty() {
+                reminders.push(block.to_string());
+            }
+            rest = &after_start[end..];
+        } else {
+            remainder.push_str(after_start);
+            rest = "";
+            break;
+        }
+    }
+    remainder.push_str(rest);
+
+    let trimmed = remainder.trim();
+    let user_text = if let Some(start) = trimmed.find("<user_query>") {
+        let after_start = &trimmed[start + "<user_query>".len()..];
+        if let Some(end) = after_start.find("</user_query>") {
+            after_start[..end].trim().to_string()
+        } else {
+            trimmed.to_string()
+        }
+    } else {
+        trimmed.to_string()
+    };
+
+    (reminders, user_text)
+}
+
+fn workbuddy_extract_content_parts(content: &serde_json::Value) -> Vec<String> {
+    if let Some(text) = content.as_str() {
+        let trimmed = text.trim();
+        return if trimmed.is_empty() {
+            Vec::new()
+        } else {
+            vec![trimmed.to_string()]
+        };
+    }
+    let Some(items) = content.as_array() else {
+        return Vec::new();
+    };
+    let mut parts = Vec::new();
+    for item in items {
+        if let Some(text) = item.as_str() {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+            continue;
+        }
+        let Some(object) = item.as_object() else {
+            continue;
+        };
+        match object.get("type").and_then(|v| v.as_str()) {
+            Some("input_text" | "output_text" | "text" | "reasoning_text") | None => {
+                if let Some(text) = object
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                {
+                    parts.push(text.to_string());
+                }
+            }
+            Some("image_blob_ref" | "image" | "image_url") => {
+                parts.push(crate::tr!("session.image"));
+            }
+            _ => {}
+        }
+    }
+    parts
+}
+
+fn workbuddy_extract_tool_output(value: &serde_json::Value) -> String {
+    if let Some(output) = value.get("output") {
+        if let Some(text) = output.as_str() {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        } else if let Some(object) = output.as_object() {
+            if let Some(text) = object
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+            {
+                return text.to_string();
+            }
+        } else if output.is_array() {
+            let parts = workbuddy_extract_content_parts(output);
+            if !parts.is_empty() {
+                return parts.join("\n\n");
+            }
+        }
+    }
+    if let Some(text) = value
+        .get("providerData")
+        .and_then(|pd| pd.get("toolResult"))
+        .and_then(|tr| tr.get("content"))
+        .and_then(|c| c.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        return text.to_string();
+    }
+    String::new()
+}
+
+fn workbuddy_read_jsonl_preview(file_path: &std::path::Path) -> (String, String) {
+    use std::io::{BufRead, BufReader};
+
+    let mut first_message = String::new();
+    let mut cwd = String::new();
+    let Ok(file) = std::fs::File::open(file_path) else {
+        return (first_message, cwd);
+    };
+    let reader = BufReader::new(file);
+
+    for line in reader.lines().take(120).flatten() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        if cwd.is_empty() {
+            if let Some(value_cwd) = value
+                .get("cwd")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+            {
+                cwd = value_cwd.to_string();
+            }
+        }
+        if first_message.is_empty()
+            && value.get("type").and_then(|v| v.as_str()) == Some("message")
+            && value.get("role").and_then(|v| v.as_str()) == Some("user")
+        {
+            if let Some(content) = value.get("content") {
+                let joined = workbuddy_extract_content_parts(content).join("\n\n");
+                let (_, user_text) = workbuddy_split_user_text(&joined);
+                if !user_text.is_empty() {
+                    first_message = user_text.chars().take(200).collect();
+                }
+            }
+        }
+        if !cwd.is_empty() && !first_message.is_empty() {
+            break;
+        }
+    }
+
+    (first_message, cwd)
+}
+
+fn parse_workbuddy_jsonl(content: &str) -> Vec<SessionMessage> {
+    let mut messages = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        let timestamp = value
+            .get("timestamp")
+            .and_then(|v| v.as_i64())
+            .map(workbuddy_normalize_timestamp_secs);
+
+        match value.get("type").and_then(|v| v.as_str()) {
+            Some("message") => {
+                let role = value.get("role").and_then(|v| v.as_str()).unwrap_or("");
+                let Some(content_val) = value.get("content") else {
+                    continue;
+                };
+                let parts = workbuddy_extract_content_parts(content_val);
+                if parts.is_empty() {
+                    continue;
+                }
+                let joined = parts.join("\n\n");
+                match role {
+                    "user" => {
+                        let (reminders, user_text) = workbuddy_split_user_text(&joined);
+                        if !reminders.is_empty() {
+                            messages.push(
+                                SessionMessage {
+                                    role: "user".to_string(),
+                                    content: reminders.join("\n\n"),
+                                    timestamp,
+                                }
+                                .injected(),
+                            );
+                        }
+                        if !user_text.is_empty() {
+                            messages.push(SessionMessage {
+                                role: "user".to_string(),
+                                content: user_text,
+                                timestamp,
+                            });
+                        }
+                    }
+                    "assistant" => {
+                        if !joined.is_empty() {
+                            messages.push(SessionMessage {
+                                role: "assistant".to_string(),
+                                content: joined,
+                                timestamp,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some("reasoning") => {
+                let parts = value
+                    .get("rawContent")
+                    .map(workbuddy_extract_content_parts)
+                    .filter(|parts| !parts.is_empty())
+                    .or_else(|| value.get("content").map(workbuddy_extract_content_parts))
+                    .unwrap_or_default();
+                if !parts.is_empty() {
+                    messages.push(SessionMessage {
+                        role: "assistant".to_string(),
+                        content: crate::tr!("session.thinking", parts.join("\n\n")),
+                        timestamp,
+                    });
+                }
+            }
+            Some("function_call") => {
+                let name = value
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("tool");
+                let pretty_args = match value.get("arguments") {
+                    Some(serde_json::Value::String(raw)) => {
+                        match serde_json::from_str::<serde_json::Value>(raw) {
+                            Ok(parsed) => {
+                                serde_json::to_string_pretty(&parsed).unwrap_or_else(|_| raw.clone())
+                            }
+                            Err(_) => raw.clone(),
+                        }
+                    }
+                    Some(other) => {
+                        serde_json::to_string_pretty(other).unwrap_or_else(|_| other.to_string())
+                    }
+                    None => "{}".to_string(),
+                };
+                messages.push(SessionMessage {
+                    role: "assistant".to_string(),
+                    content: crate::tr!("session.tool_call", name, pretty_args),
+                    timestamp,
+                });
+            }
+            Some("function_call_result") => {
+                let text = workbuddy_extract_tool_output(&value);
+                if text.is_empty() {
+                    continue;
+                }
+                let name = value
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("tool");
+                messages.push(SessionMessage {
+                    role: "user".to_string(),
+                    content: crate::tr!("session.tool_result_named", name, text),
+                    timestamp,
+                });
+            }
+            _ => {}
+        }
+    }
+    messages
+}
+
+fn workbuddy_display_name_from_path(full_path: &str, fallback: &str) -> String {
+    std::path::Path::new(full_path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if !full_path.trim().is_empty() {
+                full_path.trim().to_string()
+            } else {
+                fallback.to_string()
+            }
+        })
+}
+
+async fn get_workbuddy_projects(
+    base_dir: &std::path::Path,
+    page: i64,
+    page_size: i64,
+) -> Result<PaginatedProjects> {
+    let db_meta = workbuddy_load_db_sessions(base_dir).await;
+    let projects_dir = base_dir.join("projects");
+
+    run_session_blocking(move || {
+        let mut projects = Vec::new();
+        if projects_dir.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&projects_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if !path.is_dir() {
+                        continue;
+                    }
+                    let Some(name) = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(str::to_string)
+                    else {
+                        continue;
+                    };
+                    if name.is_empty() || name.starts_with('.') {
+                        continue;
+                    }
+
+                    let mut session_count = 0i64;
+                    let mut total_size = 0i64;
+                    let mut last_modified = 0f64;
+                    let mut resolved_cwd = String::new();
+
+                    if let Ok(files) = std::fs::read_dir(&path) {
+                        for file in files.flatten() {
+                            let session_path = file.path();
+                            if !session_path.is_file()
+                                || session_path.extension().and_then(|e| e.to_str())
+                                    != Some("jsonl")
+                            {
+                                continue;
+                            }
+                            let Some(session_id) = session_path
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .filter(|s| !s.is_empty())
+                            else {
+                                continue;
+                            };
+
+                            let meta = db_meta.get(session_id);
+                            if meta.is_some_and(|item| item.deleted) {
+                                continue;
+                            }
+                            session_count += 1;
+
+                            if resolved_cwd.is_empty() {
+                                if let Some(cwd) = meta
+                                    .map(|item| item.cwd.trim())
+                                    .filter(|cwd| !cwd.is_empty())
+                                {
+                                    resolved_cwd = cwd.to_string();
+                                }
+                            }
+                            if let Some(updated) = meta.map(|item| item.updated_at_secs) {
+                                if updated > last_modified {
+                                    last_modified = updated;
+                                }
+                            }
+                            if let Ok(file_meta) = session_path.metadata() {
+                                total_size += file_meta.len() as i64;
+                                if let Ok(mtime) = file_meta.modified() {
+                                    let secs = mtime
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_secs_f64())
+                                        .unwrap_or(0.0);
+                                    if secs > last_modified {
+                                        last_modified = secs;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if session_count == 0 {
+                        continue;
+                    }
+
+                    let (display_name, full_path) = if !resolved_cwd.is_empty() {
+                        (
+                            workbuddy_display_name_from_path(&resolved_cwd, &name),
+                            resolved_cwd,
+                        )
+                    } else {
+                        decode_claude_project_info(&name, &path)
+                    };
+
+                    projects.push(ProjectInfo {
+                        name,
+                        display_name,
+                        full_path,
+                        session_count,
+                        total_size,
+                        last_modified,
+                    });
+                }
+            }
+        }
+
+        projects.sort_by(|a, b| {
+            b.last_modified
+                .partial_cmp(&a.last_modified)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+
+        let total = projects.len() as i64;
+        let start = ((page - 1) * page_size) as usize;
+        let items = projects
+            .into_iter()
+            .skip(start)
+            .take(page_size as usize)
+            .collect();
+        Ok(PaginatedProjects {
+            items,
+            total,
+            page,
+            page_size,
+        })
+    })
+    .await
+}
+
+async fn get_workbuddy_sessions(
+    base_dir: &std::path::Path,
+    project_name: &str,
+    page: i64,
+    page_size: i64,
+) -> Result<PaginatedSessions> {
+    if !workbuddy_is_safe_segment(project_name) {
+        return Ok(PaginatedSessions {
+            items: Vec::new(),
+            total: 0,
+            page,
+            page_size,
+        });
+    }
+    let db_meta = workbuddy_load_db_sessions(base_dir).await;
+    let project_dir = base_dir.join("projects").join(project_name);
+
+    run_session_blocking(move || {
+        let mut sessions = Vec::new();
+        if project_dir.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&project_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if !path.is_file()
+                        || path.extension().and_then(|e| e.to_str()) != Some("jsonl")
+                    {
+                        continue;
+                    }
+                    let Some(session_id) = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                    else {
+                        continue;
+                    };
+                    let meta = db_meta.get(&session_id);
+                    if meta.is_some_and(|item| item.deleted) {
+                        continue;
+                    }
+
+                    let mut size = 0i64;
+                    let mut mtime = meta.map(|item| item.updated_at_secs).unwrap_or(0.0);
+                    if let Ok(file_meta) = path.metadata() {
+                        size = file_meta.len() as i64;
+                        if let Ok(modified) = file_meta.modified() {
+                            let secs = modified
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs_f64())
+                                .unwrap_or(0.0);
+                            if secs > mtime {
+                                mtime = secs;
+                            }
+                        }
+                    }
+
+                    let db_title = meta
+                        .and_then(|item| {
+                            let custom = item.custom_title.trim();
+                            if !custom.is_empty() {
+                                Some(custom.to_string())
+                            } else {
+                                let title = item.title.trim();
+                                (!title.is_empty()).then(|| title.to_string())
+                            }
+                        })
+                        .unwrap_or_default();
+
+                    let label = if !db_title.is_empty() {
+                        db_title
+                    } else {
+                        let (preview, _) = workbuddy_read_jsonl_preview(&path);
+                        preview
+                    };
+                    let first_message: String = label.chars().take(200).collect();
+
+                    sessions.push(SessionInfo {
+                        session_id,
+                        size,
+                        mtime,
+                        first_message: first_message.clone(),
+                        git_branch: String::new(),
+                        summary: first_message,
+                    });
+                }
+            }
+        }
+
+        sessions.sort_by(|a, b| {
+            b.mtime
+                .partial_cmp(&a.mtime)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.session_id.cmp(&b.session_id))
+        });
+
+        let total = sessions.len() as i64;
+        let start = ((page - 1) * page_size) as usize;
+        let items = sessions
+            .into_iter()
+            .skip(start)
+            .take(page_size as usize)
+            .collect();
+        Ok(PaginatedSessions {
+            items,
+            total,
+            page,
+            page_size,
+        })
+    })
+    .await
+}
+
+fn get_workbuddy_messages(
+    base_dir: &std::path::Path,
+    project_name: &str,
+    session_id: &str,
+) -> Result<Vec<SessionMessage>> {
+    if !workbuddy_is_safe_segment(project_name) || !workbuddy_is_safe_segment(session_id) {
+        return Err(crate::tr!("err.session.file_not_found", session_id));
+    }
+    let session_file = base_dir
+        .join("projects")
+        .join(project_name)
+        .join(format!("{session_id}.jsonl"));
+    if !session_file.is_file() {
+        return Err(crate::tr!("err.session.file_not_found", session_id));
+    }
+    let content = std::fs::read_to_string(&session_file)
+        .map_err(|error| crate::tr!("err.session.read_failed", session_id, error))?;
+    Ok(parse_workbuddy_jsonl(&content))
+}
+
 // Session commands
 #[tauri::command]
 pub async fn get_session_projects(
@@ -5704,6 +6408,11 @@ pub async fn get_session_projects(
     if adapter == "antigravity" {
         let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
         return get_antigravity_projects(&base_dir, page, page_size).await;
+    }
+
+    if adapter == "workbuddy" {
+        let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
+        return get_workbuddy_projects(&base_dir, page, page_size).await;
     }
 
     if adapter == "dsh" {
@@ -5875,6 +6584,11 @@ pub async fn get_project_sessions(
         return get_antigravity_sessions(&base_dir, &project_name, page, page_size).await;
     }
 
+    if adapter == "workbuddy" {
+        let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
+        return get_workbuddy_sessions(&base_dir, &project_name, page, page_size).await;
+    }
+
     if adapter == "dsh" {
         let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
         let project_name = project_name.clone();
@@ -6034,6 +6748,16 @@ pub async fn get_session_messages(
         return get_antigravity_messages(&base_dir, &session_id).await;
     }
 
+    if adapter == "workbuddy" {
+        let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
+        let project_name = project_name.clone();
+        let session_id = session_id.clone();
+        return run_session_blocking(move || {
+            get_workbuddy_messages(&base_dir, &project_name, &session_id)
+        })
+        .await;
+    }
+
     if adapter == "dsh" {
         let base_dir = get_cli_base_dir_async(db.inner(), &cli_type).await;
         let project_name = project_name.clone();
@@ -6109,6 +6833,10 @@ pub async fn delete_session(
     let adapter = session_adapter(db.inner(), &cli_type).await?;
     if adapter == "antigravity" {
         return Err(crate::tr!("err.session.antigravity_readonly_session"));
+    }
+
+    if adapter == "workbuddy" {
+        return Err(crate::tr!("err.session.workbuddy_readonly_session"));
     }
 
     if adapter == "dsh" {
@@ -6237,6 +6965,10 @@ pub async fn delete_project(
     let adapter = session_adapter(db.inner(), &cli_type).await?;
     if adapter == "antigravity" {
         return Err(crate::tr!("err.session.antigravity_readonly_project"));
+    }
+
+    if adapter == "workbuddy" {
+        return Err(crate::tr!("err.session.workbuddy_readonly_project"));
     }
 
     if adapter == "dsh" {
@@ -7073,6 +7805,92 @@ mod antigravity_session_tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].role, "user");
         assert_eq!(messages[0].content, "Check adapter");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn workbuddy_adapter_reads_db_metadata_and_jsonl_messages() {
+        let dir = std::env::temp_dir().join(format!("ccg-workbuddy-test-{}", uuid::Uuid::new_v4()));
+        let project_dir = dir.join("projects").join("d-dev-demo");
+        std::fs::create_dir_all(&project_dir).unwrap();
+
+        let jsonl = concat!(
+            r#"{"type":"message","role":"user","timestamp":1796865214775,"cwd":"D:\\dev\\demo","content":[{"type":"input_text","text":"<system-reminder data-role=\"user-context\">ctx</system-reminder>\n<user_query>帮我检查一下接口</user_query>"}]}"#,
+            "\n",
+            r#"{"type":"reasoning","timestamp":1796865215000,"rawContent":[{"type":"reasoning_text","text":"先读一下文件"}]}"#,
+            "\n",
+            r#"{"type":"function_call","timestamp":1796865216000,"name":"Read","arguments":"{\"path\":\"main.rs\"}"}"#,
+            "\n",
+            r#"{"type":"function_call_result","timestamp":1796865217000,"name":"Read","output":{"type":"text","text":"fn main() {}"}}"#,
+            "\n",
+            r#"{"type":"message","role":"assistant","timestamp":1796865218000,"content":[{"type":"output_text","text":"接口看起来正常"}]}"#,
+            "\n"
+        );
+        std::fs::write(project_dir.join("sess-1.jsonl"), jsonl).unwrap();
+        std::fs::write(project_dir.join("sess-deleted.jsonl"), jsonl).unwrap();
+
+        let db_path = dir.join("workbuddy.db");
+        let options = SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true);
+        let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+        sqlx::query(
+            r#"
+            CREATE TABLE sessions (
+                id TEXT PRIMARY KEY,
+                cwd TEXT NOT NULL,
+                title TEXT,
+                custom_title TEXT,
+                deleted_at INTEGER,
+                updated_at INTEGER NOT NULL
+            )
+            "#,
+        )
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        sqlx::query(
+            r#"
+            INSERT INTO sessions (id, cwd, title, custom_title, deleted_at, updated_at)
+            VALUES
+            ('sess-1', 'D:\dev\demo', '原始标题', '接口排查', NULL, 1796865218000),
+            ('sess-deleted', 'D:\dev\demo', '已删除会话', NULL, 1796865219000, 1796865219000)
+            "#,
+        )
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        drop(conn);
+
+        let projects = get_workbuddy_projects(&dir, 1, 20).await.unwrap();
+        assert_eq!(projects.total, 1);
+        assert_eq!(projects.items[0].name, "d-dev-demo");
+        assert_eq!(projects.items[0].display_name, "demo");
+        assert_eq!(projects.items[0].full_path, r"D:\dev\demo");
+        assert_eq!(projects.items[0].session_count, 1);
+
+        let sessions = get_workbuddy_sessions(&dir, "d-dev-demo", 1, 20)
+            .await
+            .unwrap();
+        assert_eq!(sessions.total, 1);
+        assert_eq!(sessions.items[0].session_id, "sess-1");
+        assert_eq!(sessions.items[0].first_message, "接口排查");
+
+        let messages = get_workbuddy_messages(&dir, "d-dev-demo", "sess-1").unwrap();
+        assert_eq!(messages.len(), 6);
+        assert!(messages[0].is_injected());
+        assert_eq!(messages[1].role, "user");
+        assert_eq!(messages[1].content, "帮我检查一下接口");
+        assert_eq!(messages[1].timestamp, Some(1796865214));
+        assert_eq!(messages[2].role, "assistant");
+        assert!(messages[2].content.contains("先读一下文件"));
+        assert_eq!(messages[3].role, "assistant");
+        assert!(messages[3].content.contains("Read"));
+        assert_eq!(messages[4].role, "user");
+        assert!(messages[4].content.contains("fn main() {}"));
+        assert_eq!(messages[5].role, "assistant");
+        assert_eq!(messages[5].content, "接口看起来正常");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
