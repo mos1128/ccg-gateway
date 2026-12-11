@@ -502,22 +502,26 @@ async fn sync_json_mcp(
         let content = tokio::fs::read_to_string(&target.path)
             .await
             .map_err(|error| error.to_string())?;
-        match serde_json::from_str::<serde_json::Value>(&content) {
-            Ok(config) => config,
-            Err(error) if is_enabled => {
-                return Err(crate::tr!(
-                    "err.mcp.parse_failed_not_written",
-                    target.path.display(),
-                    error
-                ));
-            }
-            Err(error) => {
-                tracing::warn!(
-                    "Failed to parse {}, leaving file untouched: {}",
-                    target.path.display(),
-                    error
-                );
-                return Ok(());
+        if content.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            match serde_json::from_str::<serde_json::Value>(&content) {
+                Ok(config) => config,
+                Err(error) if is_enabled => {
+                    return Err(crate::tr!(
+                        "err.mcp.parse_failed_not_written",
+                        target.path.display(),
+                        error
+                    ));
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        "Failed to parse {}, leaving file untouched: {}",
+                        target.path.display(),
+                        error
+                    );
+                    return Ok(());
+                }
             }
         }
     } else {
@@ -674,4 +678,88 @@ async fn delete_mcp_from_cli(db: &SqlitePool, mcp_name: &str) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_target(path: std::path::PathBuf) -> McpTarget {
+        McpTarget {
+            path,
+            format: crate::db::models::ConfigFormat::Json,
+            adapter: None,
+            servers_path: vec!["mcpServers".to_string()],
+        }
+    }
+
+    fn temp_test_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ccg-gateway-mcp-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[tokio::test]
+    async fn sync_json_mcp_treats_empty_file_as_empty_object() {
+        let dir = temp_test_dir();
+        let path = dir.join("mcp_config.json");
+        tokio::fs::write(&path, "").await.expect("write empty file");
+
+        let target = test_target(path.clone());
+        sync_json_mcp(&target, "motty", r#"{"type":"http","url":"http://127.0.0.1:17890/mcp"}"#, true)
+            .await
+            .expect("sync should succeed on empty file");
+
+        let written = tokio::fs::read_to_string(&path).await.expect("read written file");
+        let parsed: serde_json::Value = serde_json::from_str(&written).expect("valid json");
+        assert_eq!(parsed["mcpServers"]["motty"]["type"], "http");
+        assert_eq!(parsed["mcpServers"]["motty"]["url"], "http://127.0.0.1:17890/mcp");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sync_json_mcp_treats_whitespace_only_file_as_empty_object() {
+        let dir = temp_test_dir();
+        let path = dir.join("mcp_config.json");
+        tokio::fs::write(&path, "  \r\n\t ").await.expect("write whitespace file");
+
+        let target = test_target(path.clone());
+        sync_json_mcp(&target, "motty", r#"{"command":"npx"}"#, false)
+            .await
+            .expect("disable should succeed on whitespace-only file");
+        assert_eq!(
+            tokio::fs::read_to_string(&path).await.expect("read file"),
+            "  \r\n\t "
+        );
+
+        sync_json_mcp(&target, "motty", r#"{"command":"npx"}"#, true)
+            .await
+            .expect("enable should succeed on whitespace-only file");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&tokio::fs::read_to_string(&path).await.expect("read written"))
+                .expect("valid json");
+        assert_eq!(parsed["mcpServers"]["motty"]["command"], "npx");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sync_json_mcp_still_rejects_invalid_non_empty_json() {
+        let dir = temp_test_dir();
+        let path = dir.join("mcp_config.json");
+        tokio::fs::write(&path, "{ invalid").await.expect("write invalid json");
+
+        let target = test_target(path.clone());
+        let err = sync_json_mcp(&target, "motty", r#"{"command":"npx"}"#, true)
+            .await
+            .expect_err("invalid non-empty json should fail");
+        assert!(err.contains("mcp_config.json"));
+        assert_eq!(
+            tokio::fs::read_to_string(&path).await.expect("read untouched file"),
+            "{ invalid"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
