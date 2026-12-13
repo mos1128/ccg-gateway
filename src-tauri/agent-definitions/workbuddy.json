@@ -50,6 +50,6 @@
       "servers_path": ["mcpServers"]
     },
     "sessions": { "enabled": true, "adapter": "workbuddy" },
-    "prompts": { "enabled": true, "file": "CODEBUDDY.md" }
+    "prompts": { "enabled": true, "file": "app/app-config.json", "path": ["personalization", "customPrompt"] }
   }
 }

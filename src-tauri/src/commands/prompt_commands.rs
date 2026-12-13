@@ -1,6 +1,12 @@
 use super::*;
+use crate::db::models::{ConfigFormat, ConfigOperation, ConfigOperationKind};
+use crate::services::config_patch::{patch_content, write_atomic_text, PatchContext};
 
-async fn resolve_prompt_file(db: &SqlitePool, agent_id: &str) -> Result<std::path::PathBuf> {
+/// 返回写入目标文件，以及非空时表示只写该 JSON 路径。
+async fn resolve_prompt_file(
+    db: &SqlitePool,
+    agent_id: &str,
+) -> Result<(std::path::PathBuf, Vec<String>)> {
     let agent = crate::services::agent::get_agent(db, agent_id)
         .await
         .map_err(|error| error.to_string())?
@@ -13,7 +19,10 @@ async fn resolve_prompt_file(db: &SqlitePool, agent_id: &str) -> Result<std::pat
         .file
         .as_deref()
         .ok_or_else(|| crate::tr!("err.prompt.missing_file", agent_id))?;
-    Ok(crate::services::cli_config::resolve_cli_config_file(db, agent_id, file).await)
+    Ok((
+        crate::services::cli_config::resolve_cli_config_file(db, agent_id, file).await,
+        feature.path.clone(),
+    ))
 }
 
 fn normalize_prompt_text(text: &str) -> String {
@@ -29,13 +38,31 @@ async fn prompt_enabled_in_file_async(
     agent_id: &str,
     prompt_content: &str,
 ) -> bool {
-    let Ok(path) = resolve_prompt_file(db, agent_id).await else {
+    let Ok((file, json_path)) = resolve_prompt_file(db, agent_id).await else {
         return false;
     };
-    let Ok(file_content) = tokio::fs::read_to_string(path).await else {
+    if json_path.is_empty() {
+        let Ok(file_content) = tokio::fs::read_to_string(file).await else {
+            return false;
+        };
+        return normalize_prompt_text(prompt_content) == normalize_prompt_text(&file_content);
+    }
+    let Ok(raw) = tokio::fs::read_to_string(&file).await else {
         return false;
     };
-    normalize_prompt_text(prompt_content) == normalize_prompt_text(&file_content)
+    let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    for key in &json_path {
+        match value.get(key) {
+            Some(next) => value = next.clone(),
+            None => return false,
+        }
+    }
+    value
+        .as_str()
+        .is_some_and(|current| normalize_prompt_text(current) == normalize_prompt_text(prompt_content))
 }
 
 // Prompt commands
@@ -217,10 +244,53 @@ async fn sync_prompt_to_cli_async(
     cli_type: &str,
     is_enabled: bool,
 ) -> Result<()> {
-    let path = resolve_prompt_file(db, cli_type).await?;
+    let (path, json_path) = resolve_prompt_file(db, cli_type).await?;
 
     if let Some(parent) = path.parent() {
         if !tokio::fs::try_exists(parent).await.unwrap_or(false) {
+            return Ok(());
+        }
+
+        if !json_path.is_empty() {
+            let raw = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+            let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+            let current = serde_json::from_str::<serde_json::Value>(text)
+                .ok()
+                .and_then(|mut value| {
+                    for key in &json_path {
+                        value = value.get(key)?.clone();
+                    }
+                    value.as_str().map(str::to_string)
+                });
+            let target = if is_enabled {
+                Some(prompt_content.to_string())
+            } else if current.as_deref().is_some_and(|value| {
+                normalize_prompt_text(value) == normalize_prompt_text(prompt_content)
+            }) {
+                // 清空而不是删除该键：删除会连带清掉空的父对象（如 personalization）
+                Some(String::new())
+            } else {
+                None
+            };
+            if let Some(target) = target {
+                let context = PatchContext {
+                    target_endpoint: String::new(),
+                    target_token: String::new(),
+                    agent_id: cli_type.to_string(),
+                };
+                let operation = ConfigOperation {
+                    id: "prompt".to_string(),
+                    op: ConfigOperationKind::Set,
+                    file: path.to_string_lossy().into_owned(),
+                    format: ConfigFormat::Json,
+                    private: false,
+                    preserve_on_remove: false,
+                    path: json_path,
+                    value: Some(serde_json::Value::String(target)),
+                };
+                let next = patch_content(ConfigFormat::Json, &raw, &[operation], &context)?;
+                write_atomic_text(&path, &next).await?;
+            }
             return Ok(());
         }
 

@@ -116,6 +116,9 @@ pub enum McpAdapter {
 pub struct FileFeature {
     pub enabled: bool,
     pub file: Option<String>,
+    /// 非空时写入目标文件中的该 JSON 路径，而不是整文件覆盖。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
