@@ -314,7 +314,9 @@ pub fn run() {
                     let runtime_app_handle = app_handle.clone();
                     let http_client = reqwest::Client::builder()
                         .pool_max_idle_per_host(10)
-                        .pool_idle_timeout(std::time::Duration::from_secs(90))
+                        .pool_idle_timeout(std::time::Duration::from_secs(45))
+                        .tcp_keepalive(std::time::Duration::from_secs(30))
+                        .connect_timeout(std::time::Duration::from_secs(15))
                         .build()
                         .unwrap_or_default();
 

@@ -4,7 +4,7 @@ use axum::{
     http::{HeaderValue, Response, StatusCode},
 };
 use bytes::Bytes;
-use flate2::read::{DeflateDecoder, GzDecoder, ZlibDecoder};
+use flate2::read::{DeflateDecoder, MultiGzDecoder, ZlibDecoder};
 use futures_util::{Stream, StreamExt};
 use serde_json::Value;
 use std::io::Read;
@@ -129,7 +129,6 @@ pub async fn proxy_handler_catchall(
     State(state): State<Arc<AppState>>,
     req: axum::http::Request<Body>,
 ) -> Result<Response<Body>, StatusCode> {
-    let start_time = Instant::now();
     let method = req.method().clone();
     let mut headers = req.headers().clone();
     let uri = req.uri().clone();
@@ -339,6 +338,10 @@ pub async fn proxy_handler_catchall(
             return Err(StatusCode::BAD_REQUEST);
         }
     };
+    let body_bytes = match decode_inbound_request_body(body_bytes, &mut headers) {
+        Ok(bytes) => bytes,
+        Err(resp) => return Ok(resp),
+    };
 
     // Store client body for logging
     let client_body_str = truncate_body(&body_bytes);
@@ -504,6 +507,7 @@ pub async fn proxy_handler_catchall(
                 let delay_ms = (200u64 * (1 << (attempt - 1))).min(2000);
                 tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
             }
+            let attempt_start = Instant::now();
             let (final_body, final_path, source_model, target_model) = match protocol {
                 Protocol::GeminiGenerateContent if model_mapping_enabled => {
                     let mapping = apply_url_model_mapping(
@@ -685,7 +689,7 @@ pub async fn proxy_handler_catchall(
                     model_id.as_deref(),
                     method.as_ref(),
                     &raw_full_path,
-                    start_time,
+                    attempt_start,
                     timeouts.clone(),
                     source_model.as_deref(),
                     target_model.as_deref(),
@@ -707,7 +711,7 @@ pub async fn proxy_handler_catchall(
                     model_id.as_deref(),
                     method.as_ref(),
                     &raw_full_path,
-                    start_time,
+                    attempt_start,
                     timeouts.clone(),
                     source_model.as_deref(),
                     target_model.as_deref(),
@@ -810,12 +814,19 @@ async fn handle_passthrough_request(
     body: Body,
     full_path: &str,
 ) -> Result<Response<Body>, StatusCode> {
-    let mut body_bytes = match axum::body::to_bytes(body, 20 * 1024 * 1024).await {
+    let body_bytes = match axum::body::to_bytes(body, 20 * 1024 * 1024).await {
         Ok(bytes) => bytes.to_vec(),
         Err(e) => {
             tracing::error!(error = %e, "Failed to read passthrough request body");
             return Err(StatusCode::BAD_REQUEST);
         }
+    };
+
+    // 客户端带上来的网关令牌要先归一，否则 x-api-key 会盖掉下面写进去的真实凭证。
+    let mut headers = client_headers.clone();
+    let mut body_bytes = match decode_inbound_request_body(body_bytes, &mut headers) {
+        Ok(bytes) => bytes,
+        Err(resp) => return Ok(resp),
     };
 
     // 对 count_tokens 等带消息体的辅助端点同步脱敏，避免泄露敏感文本。
@@ -834,8 +845,6 @@ async fn handle_passthrough_request(
         }
     }
 
-    // 客户端带上来的网关令牌要先归一，否则 x-api-key 会盖掉下面写进去的真实凭证。
-    let mut headers = client_headers.clone();
     crate::services::proxy::normalize_anthropic_auth_headers(&mut headers, upstream_protocol);
     let upstream_url = crate::services::proxy::join_upstream_url(&provider.base_url, full_path);
     let request = match crate::services::proxy::build_upstream_request(
@@ -1225,25 +1234,108 @@ fn inspect_stream_prefix(
             }
             return StreamPrefixState::Ready(StreamResponseKind::Json);
         }
+        // Gemini 不带 ?alt=sse 时返回流式 JSON 数组，闭合 `]` 直到流结束才会到达。
+        if protocol == Protocol::GeminiGenerateContent
+            && trimmed.starts_with(b"[")
+            && trimmed
+                .windows(b"\"candidates\"".len())
+                .any(|w| w == b"\"candidates\"")
+        {
+            return StreamPrefixState::Ready(StreamResponseKind::Json);
+        }
     }
 
-    if looks_like_sse(&trimmed) {
-        if let Some(error) = stream_event_error(protocol, &trimmed) {
-            return StreamPrefixState::Error(error);
-        }
+    if is_sse_comment_only_with_newline(&trimmed) {
         return StreamPrefixState::Ready(StreamResponseKind::Sse);
     }
 
-    if end_of_stream {
-        if hinted_kind == Some(StreamResponseKind::Json) {
-            return StreamPrefixState::Error(crate::tr!("err.proxy.invalid_json_response"));
+    if looks_like_sse(&trimmed) {
+        if end_of_stream {
+            if let Some(error) = stream_event_error(protocol, &trimmed) {
+                return StreamPrefixState::Error(error);
+            }
+            if stream_event_has_data(&trimmed) {
+                return StreamPrefixState::Ready(StreamResponseKind::Sse);
+            }
+        } else {
+            let data = extract_sse_data(&trimmed);
+            let data_trimmed = data.trim();
+            if !data_trimmed.is_empty()
+                && (data_trimmed == "[DONE]"
+                    || serde_json::from_str::<Value>(data_trimmed).is_ok())
+            {
+                if let Some(error) = stream_event_error(protocol, &trimmed) {
+                    return StreamPrefixState::Error(error);
+                }
+                return StreamPrefixState::Ready(StreamResponseKind::Sse);
+            }
         }
-        if hinted_kind == Some(StreamResponseKind::Sse) && stream_event_has_data(&trimmed) {
-            return StreamPrefixState::Ready(StreamResponseKind::Sse);
-        }
+        return StreamPrefixState::NeedMore;
+    }
+
+    if end_of_stream && hinted_kind == Some(StreamResponseKind::Json) {
+        return StreamPrefixState::Error(crate::tr!("err.proxy.invalid_json_response"));
     }
 
     StreamPrefixState::NeedMore
+}
+
+fn is_sse_comment_only_with_newline(bytes: &[u8]) -> bool {
+    if !bytes.contains(&b'\n') {
+        return false;
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let mut saw_comment = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !trimmed.starts_with(':') {
+            return false;
+        }
+        saw_comment = true;
+    }
+    saw_comment
+}
+
+fn extract_sse_data(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("data:"))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn ensure_sse_frame_boundary(bytes: &mut Vec<u8>) {
+    if bytes.is_empty() || bytes.ends_with(b"\n\n") || bytes.ends_with(b"\r\n\r\n") {
+        return;
+    }
+    if bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    } else {
+        bytes.extend_from_slice(b"\n\n");
+    }
+}
+
+fn strip_leading_sse_comments(mut body: &[u8]) -> &[u8] {
+    loop {
+        let start = body
+            .iter()
+            .position(|b| !b.is_ascii_whitespace())
+            .unwrap_or(body.len());
+        body = &body[start..];
+        if body.starts_with(b":") {
+            match body.iter().position(|&b| b == b'\n') {
+                Some(pos) => body = &body[pos + 1..],
+                None => return b"",
+            }
+        } else {
+            return body;
+        }
+    }
 }
 
 fn stream_kind_from_content_type(content_type: Option<&str>) -> Option<StreamResponseKind> {
@@ -1451,7 +1543,7 @@ fn drain_sse_events(
     protocol: Protocol,
     mut unmasker: Option<&mut redaction::SseUnmasker>,
 ) -> (Bytes, Option<String>) {
-    const MAX_PENDING_EVENT_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_PENDING_EVENT_BYTES: usize = 10 * 1024 * 1024;
     let mut output = Vec::new();
     let mut error_message = None;
 
@@ -1814,9 +1906,59 @@ fn has_body_encoding(content_encoding: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
+fn is_supported_body_encoding(encoding: &str) -> bool {
+    matches!(encoding, "gzip" | "x-gzip" | "deflate" | "br" | "zstd" | "zst")
+}
+
+fn decode_inbound_request_body(
+    body_bytes: Vec<u8>,
+    headers: &mut axum::http::HeaderMap,
+) -> Result<Vec<u8>, Response<Body>> {
+    let content_encoding = headers
+        .get(axum::http::header::CONTENT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    if !has_body_encoding(content_encoding.as_deref()) {
+        return Ok(body_bytes);
+    }
+
+    if let Some(raw) = content_encoding.as_deref() {
+        for encoding in raw
+            .split(',')
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty() && s != "identity")
+        {
+            if !is_supported_body_encoding(&encoding) {
+                return Err(json_error_response(
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    "unsupported_content_encoding",
+                    &format!("Unsupported Content-Encoding: {}", encoding),
+                ));
+            }
+        }
+    }
+
+    let decoded = if body_bytes.is_empty() {
+        body_bytes
+    } else {
+        match try_decompress(&body_bytes, content_encoding.as_deref()) {
+            Some(bytes) => bytes,
+            None => {
+                return Err(json_error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_compressed_body",
+                    "Failed to decompress request body",
+                ));
+            }
+        }
+    };
+    headers.remove(axum::http::header::CONTENT_ENCODING);
+    Ok(decoded)
+}
+
 fn decode_body(body: &[u8], encoding: &str) -> Option<Vec<u8>> {
     match encoding {
-        "gzip" | "x-gzip" => read_all(GzDecoder::new(body)),
+        "gzip" | "x-gzip" => read_all(MultiGzDecoder::new(body)),
         "deflate" => {
             read_all(ZlibDecoder::new(body)).or_else(|| read_all(DeflateDecoder::new(body)))
         }
@@ -1837,7 +1979,7 @@ fn parse_streaming_usage_chunk(
     protocol: Protocol,
     usage: &mut TokenUsage,
 ) -> bool {
-    const MAX_SSE_LINE_BUFFER: usize = 1024 * 1024;
+    const MAX_SSE_LINE_BUFFER: usize = 10 * 1024 * 1024;
     let mut stream_completed = false;
 
     buffer.push_str(&String::from_utf8_lossy(chunk));
@@ -2052,53 +2194,63 @@ async fn handle_streaming_request(
         .and_then(|value| value.to_str().ok());
     let upstream_encoded = has_body_encoding(content_encoding_header);
     let needs_plaintext_stream = translating || unmask_resolver.is_some();
-    let (decoded_upstream, decompressed_in_gateway) = if needs_plaintext_stream && upstream_encoded
-    {
+    let (decoded_upstream, decompressed_in_gateway) = if upstream_encoded {
         match redaction::decompress_response_stream(
             response.bytes_stream(),
             content_encoding_header,
         ) {
             Ok(pair) => pair,
-            Err(unsupported) => {
-                let message = crate::tr!("err.proxy.compressed_stream");
-                tracing::warn!(
+            Err((raw_stream, unsupported)) => {
+                if needs_plaintext_stream {
+                    let message = crate::tr!("err.proxy.compressed_stream");
+                    tracing::warn!(
+                        provider_id,
+                        provider = provider_name,
+                        encoding = %unsupported,
+                        error = %message,
+                        "Unsupported compressed upstream stream"
+                    );
+                    log_info.set_gateway_error(
+                        "compressed_stream",
+                        message.clone(),
+                        serde_json::json!({ "encoding": unsupported }),
+                    );
+                    let elapsed = start_time.elapsed().as_millis() as i64;
+                    record_request_stats(
+                        state,
+                        &identity,
+                        provider_name,
+                        model_id,
+                        Some(StatusCode::BAD_GATEWAY.as_u16()),
+                        elapsed,
+                        elapsed,
+                        TokenUsage::default(),
+                        client_method,
+                        client_path,
+                        source_model,
+                        target_model,
+                        Some(log_info),
+                        request_log_id,
+                    )
+                    .await;
+                    if let Some(guard) = &cancel_guard {
+                        guard.disarm();
+                    }
+                    return Ok(json_error_response(
+                        StatusCode::BAD_GATEWAY,
+                        "compressed_stream",
+                        &message,
+                    ));
+                }
+                tracing::debug!(
                     provider_id,
                     provider = provider_name,
                     encoding = %unsupported,
-                    error = %message,
-                    "Unsupported compressed upstream stream"
+                    "Unsupported streaming encoding on passthrough, forwarding compressed bytes"
                 );
-                log_info.set_gateway_error(
-                    "compressed_stream",
-                    message.clone(),
-                    serde_json::json!({ "encoding": unsupported }),
-                );
-                let elapsed = start_time.elapsed().as_millis() as i64;
-                record_request_stats(
-                    state,
-                    &identity,
-                    provider_name,
-                    model_id,
-                    Some(StatusCode::BAD_GATEWAY.as_u16()),
-                    elapsed,
-                    elapsed,
-                    TokenUsage::default(),
-                    client_method,
-                    client_path,
-                    source_model,
-                    target_model,
-                    Some(log_info),
-                    request_log_id,
-                )
-                .await;
-                if let Some(guard) = &cancel_guard {
-                    guard.disarm();
-                }
-                return Ok(json_error_response(
-                    StatusCode::BAD_GATEWAY,
-                    "compressed_stream",
-                    &message,
-                ));
+                let mapped: std::pin::Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>> =
+                    Box::pin(raw_stream.map(|item| item.map_err(std::io::Error::other)));
+                (mapped, false)
             }
         }
     } else {
@@ -2254,7 +2406,9 @@ async fn handle_streaming_request(
         let mut sse_buffer = String::new();
         let mut pending_sse = Vec::new();
         let mut upstream_error_event = false;
+        let mut stream_aborted = false;
         let mut prefetched_chunks = prefetched_chunks.into_iter();
+        let collect_raw_redacted = !translating && stream_unmask_resolver.is_some();
         let mut sse_unmasker = stream_unmask_resolver
             .as_ref()
             .filter(|_| !response_encoded && stream_kind == StreamResponseKind::Sse)
@@ -2299,23 +2453,24 @@ async fn handle_streaming_request(
                     let chunk_size = chunk.len();
                     total_bytes += chunk_size;
 
-                    if let Some(ref mut json_buf) = json_chunks_for_unmask {
-                        json_buf.extend_from_slice(&chunk);
-                        if !translating {
-                            if collected_bytes < MAX_BODY_LOG {
-                                let mut chunks = collected_chunks_for_stream.lock().await;
-                                let to_collect = chunk.len().min(MAX_BODY_LOG - collected_bytes);
-                                if to_collect > 0 {
-                                    chunks.push(chunk.slice(..to_collect));
-                                    collected_bytes += to_collect;
-                                }
-                                if to_collect < chunk.len() {
-                                    *body_truncated_flag_for_stream.lock().await = true;
-                                }
-                            } else {
+                    if collect_raw_redacted {
+                        if collected_bytes < MAX_BODY_LOG {
+                            let mut chunks = collected_chunks_for_stream.lock().await;
+                            let to_collect = chunk.len().min(MAX_BODY_LOG - collected_bytes);
+                            if to_collect > 0 {
+                                chunks.push(chunk.slice(..to_collect));
+                                collected_bytes += to_collect;
+                            }
+                            if to_collect < chunk.len() {
                                 *body_truncated_flag_for_stream.lock().await = true;
                             }
+                        } else {
+                            *body_truncated_flag_for_stream.lock().await = true;
                         }
+                    }
+
+                    if let Some(ref mut json_buf) = json_chunks_for_unmask {
+                        json_buf.extend_from_slice(&chunk);
                         continue;
                     }
 
@@ -2348,8 +2503,9 @@ async fn handle_streaming_request(
                     }
 
                     // Collect the normalized chunk for body logging.
-                    // 转换模式下日志记的是原始上游响应，已经由 translated_stream 收好。
-                    if !translating {
+                    // 转换模式下日志记的是原始上游响应，已经由 translated_stream 收好；
+                    // 脱敏直通模式下已在入口单点收集原始上游 chunk，避免落盘还原后的明文。
+                    if !translating && !collect_raw_redacted {
                         if collected_bytes < MAX_BODY_LOG {
                             let mut chunks = collected_chunks_for_stream.lock().await;
                             let to_collect = output_chunk.len().min(MAX_BODY_LOG - collected_bytes);
@@ -2378,6 +2534,7 @@ async fn handle_streaming_request(
                     }
                 }
                 Ok(Some(Err(e))) => {
+                    stream_aborted = true;
                     tracing::error!(
                         "[{}] Stream error after {} chunks, {} bytes: {}",
                         protocol, chunk_count, total_bytes, e
@@ -2402,6 +2559,7 @@ async fn handle_streaming_request(
                     break;
                 }
                 Err(_) => {
+                    stream_aborted = true;
                     tracing::warn!(
                         "[{}] Stream idle timeout after {} chunks, {} bytes",
                         protocol, chunk_count, total_bytes
@@ -2420,17 +2578,19 @@ async fn handle_streaming_request(
         }
 
         if let Some(mut raw_json) = json_chunks_for_unmask.take() {
-            if let Some(ref resolver) = stream_unmask_resolver {
-                if let Ok(mut parsed) = serde_json::from_slice::<Value>(&raw_json) {
-                    if redaction::unmask_response_json(protocol, &mut parsed, resolver) {
-                        if let Ok(serialized) = serde_json::to_vec(&parsed) {
-                            raw_json = serialized;
+            if !stream_aborted {
+                if let Some(ref resolver) = stream_unmask_resolver {
+                    if let Ok(mut parsed) = serde_json::from_slice::<Value>(&raw_json) {
+                        if redaction::unmask_response_json(protocol, &mut parsed, resolver) {
+                            if let Ok(serialized) = serde_json::to_vec(&parsed) {
+                                raw_json = serialized;
+                            }
                         }
                     }
                 }
-            }
-            if !raw_json.is_empty() {
-                yield Ok::<Bytes, std::io::Error>(Bytes::from(raw_json));
+                if !raw_json.is_empty() {
+                    yield Ok::<Bytes, std::io::Error>(Bytes::from(raw_json));
+                }
             }
         }
 
@@ -2438,6 +2598,7 @@ async fn handle_streaming_request(
             && !response_encoded
             && !pending_sse.is_empty()
             && !upstream_error_event
+            && !stream_aborted
         {
             let pending = if let Some(message) = stream_event_error(protocol, &pending_sse) {
                 upstream_error_event = true;
@@ -2449,18 +2610,21 @@ async fn handle_streaming_request(
                 stream_error_event_with_message(protocol, &message)
             } else {
                 let raw = std::mem::take(&mut pending_sse);
-                if let Some(ref mut unmasker) = sse_unmasker {
-                    Bytes::from(unmasker.process_event(&raw))
+                let mut out = if let Some(ref mut unmasker) = sse_unmasker {
+                    unmasker.process_event(&raw)
                 } else {
-                    Bytes::from(raw)
-                }
+                    raw
+                };
+                ensure_sse_frame_boundary(&mut out);
+                Bytes::from(out)
             };
-            if !translating {
+            if !translating && !collect_raw_redacted {
                 if collected_bytes < MAX_BODY_LOG {
                     let mut chunks = collected_chunks_for_stream.lock().await;
                     let to_collect = pending.len().min(MAX_BODY_LOG - collected_bytes);
                     if to_collect > 0 {
                         chunks.push(pending.slice(..to_collect));
+                        collected_bytes += to_collect;
                     }
                     if to_collect < pending.len() {
                         *body_truncated_flag_for_stream.lock().await = true;
@@ -2478,7 +2642,7 @@ async fn handle_streaming_request(
             let tail = unmasker.finish();
             if !tail.is_empty() {
                 let tail_bytes = Bytes::from(tail);
-                if !translating && collected_bytes < MAX_BODY_LOG {
+                if !translating && !collect_raw_redacted && collected_bytes < MAX_BODY_LOG {
                     let mut chunks = collected_chunks_for_stream.lock().await;
                     let to_collect = tail_bytes.len().min(MAX_BODY_LOG - collected_bytes);
                     if to_collect > 0 {
@@ -2493,7 +2657,11 @@ async fn handle_streaming_request(
             }
         }
 
-        if !response_encoded && stream_kind == StreamResponseKind::Sse && !sse_buffer.is_empty() {
+        if !response_encoded
+            && stream_kind == StreamResponseKind::Sse
+            && !sse_buffer.is_empty()
+            && !stream_aborted
+        {
             let line = sse_buffer.trim_end_matches('\r');
             if is_stream_completion_line(line, protocol) {
                 stream_completed_for_stream.store(true, Ordering::Relaxed);
@@ -2526,7 +2694,7 @@ async fn handle_streaming_request(
                 drop(failure);
 
                 let event = stream_error_event(protocol);
-                if !translating && collected_bytes < MAX_BODY_LOG {
+                if !translating && !collect_raw_redacted && collected_bytes < MAX_BODY_LOG {
                     let mut chunks = collected_chunks_for_stream.lock().await;
                     let to_collect = event.len().min(MAX_BODY_LOG - collected_bytes);
                     if to_collect > 0 {
@@ -2637,7 +2805,18 @@ async fn handle_streaming_request(
             stream_completed |= stream_body_has_completion(&full_body, upstream_protocol);
             let usage = if log_identity.token_usage_enabled {
                 if translating {
-                    parse_streaming_usage_body(&full_body, upstream_protocol)
+                    let mut usage = parse_streaming_usage_body(&full_body, upstream_protocol);
+                    if usage.input_tokens == 0
+                        && usage.output_tokens == 0
+                        && usage.cache_read_input_tokens == 0
+                        && usage.cache_creation_input_tokens == 0
+                    {
+                        let trimmed = strip_leading_sse_comments(&full_body);
+                        if trimmed.starts_with(b"{") {
+                            parse_token_usage(trimmed, upstream_protocol, &mut usage);
+                        }
+                    }
+                    usage
                 } else {
                     stream_usage.lock().await.clone()
                 }
@@ -3366,4 +3545,160 @@ async fn record_request_stats(
     };
 
     emit_request_log_event(state, event, log_id).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderMap;
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+
+    fn encode_gzip(data: &[u8]) -> Vec<u8> {
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(data).unwrap();
+        enc.finish().unwrap()
+    }
+
+    #[test]
+    fn try_decompress_handles_multi_member_gzip() {
+        let mut combined = encode_gzip(b"part1-");
+        combined.extend_from_slice(&encode_gzip(b"part2-done"));
+        let decoded = try_decompress(&combined, Some("gzip")).unwrap();
+        assert_eq!(decoded, b"part1-part2-done");
+    }
+
+    #[test]
+    fn inspect_stream_prefix_handles_split_errors_keepalives_and_gemini_array() {
+        // 半截错误帧不能提前放行
+        let mut split_err = b"data: {\"type\":\"err".to_vec();
+        assert!(matches!(
+            inspect_stream_prefix(Protocol::AnthropicMessages, &mut split_err, false, None),
+            StreamPrefixState::NeedMore
+        ));
+
+        // 单换行保活注释立刻放行（C-9）
+        let mut ping = b": ping\n".to_vec();
+        assert!(matches!(
+            inspect_stream_prefix(Protocol::OpenaiResponses, &mut ping, false, None),
+            StreamPrefixState::Ready(StreamResponseKind::Sse)
+        ));
+
+        // 保活后粘连半截错误帧不得误放行
+        let mut ping_then_split = b": ping\ndata: {\"type\":\"err".to_vec();
+        assert!(matches!(
+            inspect_stream_prefix(Protocol::AnthropicMessages, &mut ping_then_split, false, None),
+            StreamPrefixState::NeedMore
+        ));
+
+        // 单换行完整错误 JSON 立即判错
+        let mut single_line_err =
+            b"data: {\"type\":\"error\",\"error\":{\"message\":\"overloaded\"}}".to_vec();
+        match inspect_stream_prefix(
+            Protocol::AnthropicMessages,
+            &mut single_line_err,
+            false,
+            None,
+        ) {
+            StreamPrefixState::Error(msg) => assert!(msg.contains("overloaded")),
+            _ => panic!("expected Error for complete error JSON"),
+        }
+
+        // Gemini 不带 ?alt=sse 的未闭合 JSON 数组流首包放行
+        let mut gemini_array = b"[{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"".to_vec();
+        assert!(matches!(
+            inspect_stream_prefix(
+                Protocol::GeminiGenerateContent,
+                &mut gemini_array,
+                false,
+                Some(StreamResponseKind::Json)
+            ),
+            StreamPrefixState::Ready(StreamResponseKind::Json)
+        ));
+    }
+
+    #[test]
+    fn decode_inbound_request_body_handles_supported_unsupported_corrupt_and_empty() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_ENCODING,
+            HeaderValue::from_static("gzip"),
+        );
+        let compressed = encode_gzip(br#"{"model":"gpt-5","stream":true}"#);
+        let decoded = decode_inbound_request_body(compressed, &mut headers).unwrap();
+        assert_eq!(decoded, br#"{"model":"gpt-5","stream":true}"#);
+        assert!(headers.get(axum::http::header::CONTENT_ENCODING).is_none());
+
+        let mut zstd_headers = HeaderMap::new();
+        zstd_headers.insert(
+            axum::http::header::CONTENT_ENCODING,
+            HeaderValue::from_static("zstd"),
+        );
+        let zstd_body = zstd::encode_all(&br#"{"model":"claude"}"#[..], 3).unwrap();
+        let zstd_decoded = decode_inbound_request_body(zstd_body, &mut zstd_headers).unwrap();
+        assert_eq!(zstd_decoded, br#"{"model":"claude"}"#);
+        assert!(zstd_headers
+            .get(axum::http::header::CONTENT_ENCODING)
+            .is_none());
+
+        let mut bad_enc_headers = HeaderMap::new();
+        bad_enc_headers.insert(
+            axum::http::header::CONTENT_ENCODING,
+            HeaderValue::from_static("lz4"),
+        );
+        let resp = decode_inbound_request_body(b"abc".to_vec(), &mut bad_enc_headers).unwrap_err();
+        assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let mut corrupt_headers = HeaderMap::new();
+        corrupt_headers.insert(
+            axum::http::header::CONTENT_ENCODING,
+            HeaderValue::from_static("gzip"),
+        );
+        let resp =
+            decode_inbound_request_body(b"not-valid-gzip".to_vec(), &mut corrupt_headers)
+                .unwrap_err();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        let mut empty_headers = HeaderMap::new();
+        empty_headers.insert(
+            axum::http::header::CONTENT_ENCODING,
+            HeaderValue::from_static("gzip"),
+        );
+        let empty = decode_inbound_request_body(Vec::new(), &mut empty_headers).unwrap();
+        assert!(empty.is_empty());
+        assert!(empty_headers
+            .get(axum::http::header::CONTENT_ENCODING)
+            .is_none());
+    }
+
+    #[test]
+    fn ensure_sse_frame_boundary_appends_missing_newlines() {
+        let mut empty = Vec::new();
+        ensure_sse_frame_boundary(&mut empty);
+        assert!(empty.is_empty());
+
+        let mut complete = b"data: ok\n\n".to_vec();
+        ensure_sse_frame_boundary(&mut complete);
+        assert_eq!(complete, b"data: ok\n\n");
+
+        let mut single_nl = b"data: ok\n".to_vec();
+        ensure_sse_frame_boundary(&mut single_nl);
+        assert_eq!(single_nl, b"data: ok\n\n");
+
+        let mut no_nl = b"data: ok".to_vec();
+        ensure_sse_frame_boundary(&mut no_nl);
+        assert_eq!(no_nl, b"data: ok\n\n");
+    }
+
+    #[test]
+    fn strip_leading_sse_comments_allows_json_usage_fallback() {
+        let raw = b": PING\n\n: keepalive\r\n{\"usage\":{\"input_tokens\":12,\"output_tokens\":34}}";
+        let trimmed = strip_leading_sse_comments(raw);
+        assert!(trimmed.starts_with(b"{"));
+        let mut usage = TokenUsage::default();
+        parse_token_usage(trimmed, Protocol::AnthropicMessages, &mut usage);
+        assert_eq!(usage.input_tokens, 12);
+        assert_eq!(usage.output_tokens, 34);
+    }
 }

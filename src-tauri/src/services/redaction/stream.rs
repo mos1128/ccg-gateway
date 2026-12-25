@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use flate2::write::{DeflateDecoder, GzDecoder, ZlibDecoder};
+use flate2::write::{DeflateDecoder, MultiGzDecoder, ZlibDecoder};
 use futures_util::{Stream, StreamExt};
 use serde_json::{json, Value};
 
@@ -68,7 +68,7 @@ enum DeflateState {
 }
 
 enum StreamDecoderInner {
-    Gzip(GzDecoder<SharedBuf>),
+    Gzip(MultiGzDecoder<SharedBuf>),
     Deflate(DeflateState),
     Brotli(Box<brotli::DecompressorWriter<SharedBuf>>),
     Zstd(Box<zstd::stream::write::Decoder<'static, SharedBuf>>),
@@ -83,7 +83,7 @@ impl StreamDecoder {
     fn new(encoding: &str) -> Result<Self, String> {
         let out = SharedBuf::default();
         let inner = match encoding {
-            "gzip" | "x-gzip" => StreamDecoderInner::Gzip(GzDecoder::new(out.clone())),
+            "gzip" | "x-gzip" => StreamDecoderInner::Gzip(MultiGzDecoder::new(out.clone())),
             "deflate" => StreamDecoderInner::Deflate(DeflateState::Undecided(Vec::new())),
             "br" => StreamDecoderInner::Brotli(Box::new(brotli::DecompressorWriter::new(
                 out.clone(),
@@ -211,10 +211,11 @@ fn finish_pipeline(decoders: Vec<StreamDecoder>) -> io::Result<Vec<u8>> {
 }
 
 /// 将上游压缩字节流实时解压为明文流；支持逗号分隔的多层嵌套编码（逆序解压）。
+/// 若编码不受支持或解码器初始化失败，将未消费的 `upstream` 流一并归还调用方以便直通降级。
 pub fn decompress_response_stream<S>(
     upstream: S,
     content_encoding: Option<&str>,
-) -> Result<(Pin<Box<dyn Stream<Item = io::Result<Bytes>> + Send>>, bool), String>
+) -> Result<(Pin<Box<dyn Stream<Item = io::Result<Bytes>> + Send>>, bool), (S, String)>
 where
     S: Stream<Item = Result<Bytes, reqwest::Error>> + Send + 'static,
 {
@@ -234,7 +235,10 @@ where
 
     let mut decoders = Vec::with_capacity(encodings.len());
     for encoding in encodings.iter().rev() {
-        decoders.push(StreamDecoder::new(encoding)?);
+        match StreamDecoder::new(encoding) {
+            Ok(decoder) => decoders.push(decoder),
+            Err(unsupported) => return Err((upstream, unsupported)),
+        }
     }
 
     let stream = async_stream::stream! {
@@ -272,13 +276,20 @@ where
 enum BufferKind {
     Text,
     JsonArg,
+    CustomInput,
+}
+
+struct BufferSlot {
+    buf: TextUnmaskBuffer,
+    item_id: Option<String>,
 }
 
 /// 协议感知 SSE 帧占位符还原器（按内容块维护独立滑动前缀缓冲）。
 pub struct SseUnmasker {
     protocol: Protocol,
     resolver: Arc<UnmaskResolver>,
-    buffers: HashMap<(u64, BufferKind), TextUnmaskBuffer>,
+    buffers: HashMap<(u64, u64, BufferKind), BufferSlot>,
+    chat_meta: Option<(String, String, i64)>,
 }
 
 impl SseUnmasker {
@@ -287,31 +298,71 @@ impl SseUnmasker {
             protocol,
             resolver,
             buffers: HashMap::new(),
+            chat_meta: None,
         }
     }
 
-    fn buffer_mut(&mut self, key: u64, kind: BufferKind) -> &mut TextUnmaskBuffer {
+    fn slot_mut(&mut self, primary: u64, secondary: u64, kind: BufferKind) -> &mut BufferSlot {
         self.buffers
-            .entry((key, kind))
-            .or_insert_with(|| TextUnmaskBuffer::new(kind == BufferKind::JsonArg))
+            .entry((primary, secondary, kind))
+            .or_insert_with(|| BufferSlot {
+                buf: TextUnmaskBuffer::new(kind == BufferKind::JsonArg),
+                item_id: None,
+            })
     }
 
-    fn flush_key(&mut self, key: u64, kind: BufferKind) -> String {
-        self.buffers
-            .get_mut(&(key, kind))
-            .map(|buf| buf.flush(&self.resolver))
-            .unwrap_or_default()
+    fn flush_slot(
+        &mut self,
+        primary: u64,
+        secondary: u64,
+        kind: BufferKind,
+        fallback_item_id: Option<&str>,
+    ) -> (String, Option<String>) {
+        match self.buffers.remove(&(primary, secondary, kind)) {
+            Some(mut slot) => {
+                let text = slot.buf.flush(&self.resolver);
+                let item_id = slot
+                    .item_id
+                    .or_else(|| fallback_item_id.map(str::to_string));
+                (text, item_id)
+            }
+            None => (String::new(), fallback_item_id.map(str::to_string)),
+        }
     }
 
-    fn flush_all_sorted(&mut self) -> Vec<(u64, BufferKind, String)> {
-        let mut keys: Vec<(u64, BufferKind)> = self.buffers.keys().copied().collect();
-        keys.sort_by_key(|(idx, kind)| (*idx, *kind as u8));
+    fn flush_primary(&mut self, primary: u64, fallback_item_id: Option<&str>) -> Vec<u8> {
+        let mut keys: Vec<(u64, u64, BufferKind)> = self
+            .buffers
+            .keys()
+            .copied()
+            .filter(|(p, _, _)| *p == primary)
+            .collect();
+        keys.sort_by_key(|(_, s, kind)| (*s, *kind as u8));
+        let mut out = Vec::new();
+        for key in keys {
+            let (text, item_id) = self.flush_slot(key.0, key.1, key.2, fallback_item_id);
+            if !text.is_empty() {
+                out.extend_from_slice(&self.render_synthetic_delta(
+                    key.0,
+                    key.1,
+                    key.2,
+                    item_id.as_deref(),
+                    &text,
+                ));
+            }
+        }
+        out
+    }
+
+    fn flush_all_sorted(&mut self) -> Vec<(u64, u64, BufferKind, Option<String>, String)> {
+        let mut keys: Vec<(u64, u64, BufferKind)> = self.buffers.keys().copied().collect();
+        keys.sort_by_key(|(p, s, kind)| (*p, *s, *kind as u8));
         let mut flushed = Vec::new();
-        for (idx, kind) in keys {
-            if let Some(mut buf) = self.buffers.remove(&(idx, kind)) {
-                let text = buf.flush(&self.resolver);
+        for key in keys {
+            if let Some(mut slot) = self.buffers.remove(&key) {
+                let text = slot.buf.flush(&self.resolver);
                 if !text.is_empty() {
-                    flushed.push((idx, kind, text));
+                    flushed.push((key.0, key.1, key.2, slot.item_id, text));
                 }
             }
         }
@@ -354,81 +405,115 @@ impl SseUnmasker {
     fn render_flushed_all(&mut self) -> Vec<u8> {
         let flushed = self.flush_all_sorted();
         let mut out = Vec::new();
-        for (idx, kind, text) in flushed {
-            out.extend_from_slice(&self.render_synthetic_delta(idx, kind, &text));
+        for (primary, secondary, kind, item_id, text) in flushed {
+            out.extend_from_slice(&self.render_synthetic_delta(
+                primary,
+                secondary,
+                kind,
+                item_id.as_deref(),
+                &text,
+            ));
         }
         out
     }
 
-    fn render_synthetic_delta(&self, idx: u64, kind: BufferKind, text: &str) -> Vec<u8> {
+    fn render_synthetic_delta(
+        &self,
+        primary: u64,
+        secondary: u64,
+        kind: BufferKind,
+        item_id: Option<&str>,
+        text: &str,
+    ) -> Vec<u8> {
         match self.protocol {
             Protocol::AnthropicMessages => {
                 let delta = match kind {
-                    BufferKind::Text => json!({ "type": "text_delta", "text": text }),
+                    BufferKind::Text | BufferKind::CustomInput => {
+                        json!({ "type": "text_delta", "text": text })
+                    }
                     BufferKind::JsonArg => {
                         json!({ "type": "input_json_delta", "partial_json": text })
                     }
                 };
                 let payload = json!({
                     "type": "content_block_delta",
-                    "index": idx,
+                    "index": primary,
                     "delta": delta,
                 });
                 format_sse(Some("content_block_delta"), &payload)
             }
             Protocol::OpenaiChat => {
-                let payload = match kind {
-                    BufferKind::Text => json!({
+                let mut payload = match kind {
+                    BufferKind::Text | BufferKind::CustomInput => json!({
                         "choices": [{
-                            "index": idx,
+                            "index": primary,
                             "delta": { "content": text },
                             "finish_reason": Value::Null,
                         }]
                     }),
-                    BufferKind::JsonArg => {
-                        let choice_idx = idx / 1000;
-                        let tool_idx = idx % 1000;
-                        json!({
-                            "choices": [{
-                                "index": choice_idx,
-                                "delta": {
-                                    "tool_calls": [{
-                                        "index": tool_idx,
-                                        "function": { "arguments": text },
-                                    }]
-                                },
-                                "finish_reason": Value::Null,
-                            }]
-                        })
-                    }
+                    BufferKind::JsonArg => json!({
+                        "choices": [{
+                            "index": primary,
+                            "delta": {
+                                "tool_calls": [{
+                                    "index": secondary,
+                                    "function": { "arguments": text },
+                                }]
+                            },
+                            "finish_reason": Value::Null,
+                        }]
+                    }),
                 };
+                if let (Some((id, model, created)), Some(obj)) =
+                    (&self.chat_meta, payload.as_object_mut())
+                {
+                    obj.insert("id".to_string(), Value::String(id.clone()));
+                    obj.insert(
+                        "object".to_string(),
+                        Value::String("chat.completion.chunk".to_string()),
+                    );
+                    obj.insert("created".to_string(), json!(*created));
+                    obj.insert("model".to_string(), Value::String(model.clone()));
+                }
                 format_sse(None, &payload)
             }
-            Protocol::OpenaiResponses => match kind {
-                BufferKind::Text => {
-                    let output_idx = idx / 100;
-                    let content_idx = idx % 100;
-                    let payload = json!({
-                        "type": "response.output_text.delta",
-                        "output_index": output_idx,
-                        "content_index": content_idx,
-                        "delta": text,
-                    });
-                    format_sse(Some("response.output_text.delta"), &payload)
+            Protocol::OpenaiResponses => {
+                let (event_name, mut payload) = match kind {
+                    BufferKind::Text => (
+                        "response.output_text.delta",
+                        json!({
+                            "type": "response.output_text.delta",
+                            "output_index": primary,
+                            "content_index": secondary,
+                            "delta": text,
+                        }),
+                    ),
+                    BufferKind::JsonArg => (
+                        "response.function_call_arguments.delta",
+                        json!({
+                            "type": "response.function_call_arguments.delta",
+                            "output_index": primary,
+                            "delta": text,
+                        }),
+                    ),
+                    BufferKind::CustomInput => (
+                        "response.custom_tool_call_input.delta",
+                        json!({
+                            "type": "response.custom_tool_call_input.delta",
+                            "output_index": primary,
+                            "delta": text,
+                        }),
+                    ),
+                };
+                if let (Some(id), Some(obj)) = (item_id, payload.as_object_mut()) {
+                    obj.insert("item_id".to_string(), Value::String(id.to_string()));
                 }
-                BufferKind::JsonArg => {
-                    let payload = json!({
-                        "type": "response.function_call_arguments.delta",
-                        "output_index": idx,
-                        "delta": text,
-                    });
-                    format_sse(Some("response.function_call_arguments.delta"), &payload)
-                }
-            },
+                format_sse(Some(event_name), &payload)
+            }
             Protocol::GeminiGenerateContent => {
                 let payload = json!({
                     "candidates": [{
-                        "index": idx,
+                        "index": primary,
                         "content": {
                             "role": "model",
                             "parts": [{ "text": text }],
@@ -472,7 +557,10 @@ impl SseUnmasker {
                             return raw_bytes.to_vec();
                         };
                         let resolver = self.resolver.clone();
-                        let emitted = self.buffer_mut(index, BufferKind::Text).push(&orig, &resolver);
+                        let emitted = self
+                            .slot_mut(index, 0, BufferKind::Text)
+                            .buf
+                            .push(&orig, &resolver);
                         if emitted.is_empty() {
                             return Vec::new();
                         }
@@ -495,7 +583,8 @@ impl SseUnmasker {
                         };
                         let resolver = self.resolver.clone();
                         let emitted = self
-                            .buffer_mut(index, BufferKind::JsonArg)
+                            .slot_mut(index, 0, BufferKind::JsonArg)
+                            .buf
                             .push(&orig, &resolver);
                         if emitted.is_empty() {
                             return Vec::new();
@@ -513,13 +602,7 @@ impl SseUnmasker {
             }
             "content_block_stop" => {
                 let index = json.get("index").and_then(Value::as_u64).unwrap_or(0);
-                let mut out = Vec::new();
-                for kind in [BufferKind::Text, BufferKind::JsonArg] {
-                    let flushed = self.flush_key(index, kind);
-                    if !flushed.is_empty() {
-                        out.extend_from_slice(&self.render_synthetic_delta(index, kind, &flushed));
-                    }
-                }
+                let mut out = self.flush_primary(index, None);
                 out.extend_from_slice(raw_bytes);
                 out
             }
@@ -535,6 +618,17 @@ impl SseUnmasker {
     // ---------- OpenAI Chat Completions ----------
 
     fn process_openai_chat_event(&mut self, json: &mut Value, raw_bytes: &[u8]) -> Vec<u8> {
+        if self.chat_meta.is_none() {
+            if let Some(id) = json.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let model = json
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let created = json.get("created").and_then(Value::as_i64).unwrap_or(0);
+                self.chat_meta = Some((id.to_string(), model, created));
+            }
+        }
         let has_usage = json.get("usage").is_some_and(|u| !u.is_null());
         let Some(choices) = json.get_mut("choices").and_then(Value::as_array_mut) else {
             return raw_bytes.to_vec();
@@ -567,7 +661,8 @@ impl SseUnmasker {
                     let orig = content.to_string();
                     let resolver = self.resolver.clone();
                     let emitted = self
-                        .buffer_mut(choice_idx, BufferKind::Text)
+                        .slot_mut(choice_idx, 0, BufferKind::Text)
+                        .buf
                         .push(&orig, &resolver);
                     if emitted != orig {
                         modified = true;
@@ -598,10 +693,10 @@ impl SseUnmasker {
                             .and_then(Value::as_str)
                             .map(str::to_string)
                         {
-                            let buf_key = choice_idx * 1000 + tool_idx;
                             let resolver = self.resolver.clone();
                             let emitted = self
-                                .buffer_mut(buf_key, BufferKind::JsonArg)
+                                .slot_mut(choice_idx, tool_idx, BufferKind::JsonArg)
+                                .buf
                                 .push(&orig, &resolver);
                             if emitted != orig {
                                 modified = true;
@@ -636,31 +731,7 @@ impl SseUnmasker {
             }
 
             if finish_present {
-                let text_tail = self.flush_key(choice_idx, BufferKind::Text);
-                if !text_tail.is_empty() {
-                    pre_flushed.extend_from_slice(&self.render_synthetic_delta(
-                        choice_idx,
-                        BufferKind::Text,
-                        &text_tail,
-                    ));
-                }
-                let mut tool_keys: Vec<u64> = self
-                    .buffers
-                    .keys()
-                    .filter(|(k, kind)| *kind == BufferKind::JsonArg && *k / 1000 == choice_idx)
-                    .map(|(k, _)| *k)
-                    .collect();
-                tool_keys.sort();
-                for k in tool_keys {
-                    let arg_tail = self.flush_key(k, BufferKind::JsonArg);
-                    if !arg_tail.is_empty() {
-                        pre_flushed.extend_from_slice(&self.render_synthetic_delta(
-                            k,
-                            BufferKind::JsonArg,
-                            &arg_tail,
-                        ));
-                    }
-                }
+                pre_flushed.extend_from_slice(&self.flush_primary(choice_idx, None));
             }
 
             if choice_has_payload {
@@ -702,13 +773,21 @@ impl SseUnmasker {
                     .get("content_index")
                     .and_then(Value::as_u64)
                     .unwrap_or(0);
+                let item_id = json
+                    .get("item_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
                 let Some(orig) = json.get("delta").and_then(Value::as_str).map(str::to_string)
                 else {
                     return raw_bytes.to_vec();
                 };
-                let key = output_idx * 100 + content_idx;
                 let resolver = self.resolver.clone();
-                let emitted = self.buffer_mut(key, BufferKind::Text).push(&orig, &resolver);
+                let slot = self.slot_mut(output_idx, content_idx, BufferKind::Text);
+                if item_id.is_some() {
+                    slot.item_id = item_id;
+                }
+                let emitted = slot.buf.push(&orig, &resolver);
                 if emitted.is_empty() {
                     return Vec::new();
                 }
@@ -726,13 +805,24 @@ impl SseUnmasker {
                     .get("content_index")
                     .and_then(Value::as_u64)
                     .unwrap_or(0);
-                let key = output_idx * 100 + content_idx;
+                let fallback_id = json
+                    .get("item_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
                 let mut out = Vec::new();
-                let flushed = self.flush_key(key, BufferKind::Text);
+                let (flushed, item_id) = self.flush_slot(
+                    output_idx,
+                    content_idx,
+                    BufferKind::Text,
+                    fallback_id.as_deref(),
+                );
                 if !flushed.is_empty() {
                     out.extend_from_slice(&self.render_synthetic_delta(
-                        key,
+                        output_idx,
+                        content_idx,
                         BufferKind::Text,
+                        item_id.as_deref(),
                         &flushed,
                     ));
                 }
@@ -753,16 +843,70 @@ impl SseUnmasker {
                 }
                 out
             }
+            "response.content_part.done" => {
+                let output_idx = json.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                let content_idx = json
+                    .get("content_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let fallback_id = json
+                    .get("item_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let mut out = Vec::new();
+                let (flushed, item_id) = self.flush_slot(
+                    output_idx,
+                    content_idx,
+                    BufferKind::Text,
+                    fallback_id.as_deref(),
+                );
+                if !flushed.is_empty() {
+                    out.extend_from_slice(&self.render_synthetic_delta(
+                        output_idx,
+                        content_idx,
+                        BufferKind::Text,
+                        item_id.as_deref(),
+                        &flushed,
+                    ));
+                }
+                let mut modified = false;
+                if let Some(part) = json.get_mut("part").and_then(Value::as_object_mut) {
+                    let pt = part.get("type").and_then(Value::as_str).unwrap_or("");
+                    if matches!(pt, "output_text" | "text") {
+                        if let Some(text) = part.get("text").and_then(Value::as_str) {
+                            let (replaced, changed) = self.resolver.replace_complete(text, false);
+                            if changed {
+                                modified = true;
+                                part.insert("text".to_string(), Value::String(replaced));
+                            }
+                        }
+                    }
+                }
+                if modified {
+                    out.extend_from_slice(&format_sse(event_name, json));
+                } else {
+                    out.extend_from_slice(raw_bytes);
+                }
+                out
+            }
             "response.function_call_arguments.delta" => {
                 let output_idx = json.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                let item_id = json
+                    .get("item_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
                 let Some(orig) = json.get("delta").and_then(Value::as_str).map(str::to_string)
                 else {
                     return raw_bytes.to_vec();
                 };
                 let resolver = self.resolver.clone();
-                let emitted = self
-                    .buffer_mut(output_idx, BufferKind::JsonArg)
-                    .push(&orig, &resolver);
+                let slot = self.slot_mut(output_idx, 0, BufferKind::JsonArg);
+                if item_id.is_some() {
+                    slot.item_id = item_id;
+                }
+                let emitted = slot.buf.push(&orig, &resolver);
                 if emitted.is_empty() {
                     return Vec::new();
                 }
@@ -776,12 +920,20 @@ impl SseUnmasker {
             }
             "response.function_call_arguments.done" => {
                 let output_idx = json.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                let fallback_id = json
+                    .get("item_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
                 let mut out = Vec::new();
-                let flushed = self.flush_key(output_idx, BufferKind::JsonArg);
+                let (flushed, item_id) =
+                    self.flush_slot(output_idx, 0, BufferKind::JsonArg, fallback_id.as_deref());
                 if !flushed.is_empty() {
                     out.extend_from_slice(&self.render_synthetic_delta(
                         output_idx,
+                        0,
                         BufferKind::JsonArg,
+                        item_id.as_deref(),
                         &flushed,
                     ));
                 }
@@ -796,16 +948,92 @@ impl SseUnmasker {
                 }
                 out
             }
+            "response.custom_tool_call_input.delta" => {
+                let output_idx = json.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                let item_id = json
+                    .get("item_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let Some(orig) = json.get("delta").and_then(Value::as_str).map(str::to_string)
+                else {
+                    return raw_bytes.to_vec();
+                };
+                let resolver = self.resolver.clone();
+                let slot = self.slot_mut(output_idx, 0, BufferKind::CustomInput);
+                if item_id.is_some() {
+                    slot.item_id = item_id;
+                }
+                let emitted = slot.buf.push(&orig, &resolver);
+                if emitted.is_empty() {
+                    return Vec::new();
+                }
+                if emitted == orig {
+                    return raw_bytes.to_vec();
+                }
+                if let Some(obj) = json.as_object_mut() {
+                    obj.insert("delta".to_string(), Value::String(emitted));
+                }
+                format_sse(event_name, json)
+            }
+            "response.custom_tool_call_input.done" => {
+                let output_idx = json.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                let fallback_id = json
+                    .get("item_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let mut out = Vec::new();
+                let (flushed, item_id) = self.flush_slot(
+                    output_idx,
+                    0,
+                    BufferKind::CustomInput,
+                    fallback_id.as_deref(),
+                );
+                if !flushed.is_empty() {
+                    out.extend_from_slice(&self.render_synthetic_delta(
+                        output_idx,
+                        0,
+                        BufferKind::CustomInput,
+                        item_id.as_deref(),
+                        &flushed,
+                    ));
+                }
+                let mut modified = false;
+                if let Some(input) = json.get("input").and_then(Value::as_str) {
+                    let (replaced, changed) = self.resolver.replace_complete(input, false);
+                    if changed {
+                        modified = true;
+                        if let Some(obj) = json.as_object_mut() {
+                            obj.insert("input".to_string(), Value::String(replaced));
+                        }
+                    }
+                }
+                if modified {
+                    out.extend_from_slice(&format_sse(event_name, json));
+                } else {
+                    out.extend_from_slice(raw_bytes);
+                }
+                out
+            }
             "response.output_item.done" => {
+                let output_idx = json.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                let fallback_id = json
+                    .pointer("/item/id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let mut out = self.flush_primary(output_idx, fallback_id.as_deref());
                 let mut modified = false;
                 if let Some(item) = json.get_mut("item") {
                     modified = unmask_responses_output_item(item, &self.resolver);
                 }
                 if modified {
-                    format_sse(event_name, json)
+                    out.extend_from_slice(&format_sse(event_name, json));
                 } else {
-                    raw_bytes.to_vec()
+                    out.extend_from_slice(raw_bytes);
                 }
+                out
             }
             "response.completed" | "response.incomplete" => {
                 let mut out = self.render_flushed_all();
@@ -831,10 +1059,12 @@ impl SseUnmasker {
     // ---------- Gemini GenerateContent ----------
 
     fn process_gemini_event(&mut self, json: &mut Value, raw_bytes: &[u8]) -> Vec<u8> {
-        let has_usage = json.get("usageMetadata").is_some_and(|u| !u.is_null());
         let Some(candidates) = json.get_mut("candidates").and_then(Value::as_array_mut) else {
             return raw_bytes.to_vec();
         };
+        if candidates.is_empty() {
+            return raw_bytes.to_vec();
+        }
         let mut modified = false;
         let mut suppressed_all = true;
 
@@ -848,6 +1078,7 @@ impl SseUnmasker {
                 .and_then(Value::as_str)
                 .is_some_and(|r| !r.is_empty());
             let mut candidate_has_content = finish_present;
+            let mut remove_empty_content = false;
 
             if let Some(parts) = candidate
                 .get_mut("content")
@@ -866,7 +1097,8 @@ impl SseUnmasker {
                     {
                         let resolver = self.resolver.clone();
                         let emitted = self
-                            .buffer_mut(c_idx, BufferKind::Text)
+                            .slot_mut(c_idx, 0, BufferKind::Text)
+                            .buf
                             .push(&orig, &resolver);
                         if emitted != orig {
                             modified = true;
@@ -892,16 +1124,18 @@ impl SseUnmasker {
                     }
                 }
                 if finish_present {
-                    let tail = self.flush_key(c_idx, BufferKind::Text);
+                    let (tail, _) = self.flush_slot(c_idx, 0, BufferKind::Text, None);
                     if !tail.is_empty() {
                         modified = true;
                         kept.push(json!({ "text": tail }));
                         candidate_has_content = true;
+                    } else if kept.is_empty() {
+                        remove_empty_content = true;
                     }
                 }
                 *parts = kept;
             } else if finish_present {
-                let tail = self.flush_key(c_idx, BufferKind::Text);
+                let (tail, _) = self.flush_slot(c_idx, 0, BufferKind::Text, None);
                 if !tail.is_empty() {
                     modified = true;
                     if let Some(obj) = candidate.as_object_mut() {
@@ -914,12 +1148,19 @@ impl SseUnmasker {
                 }
             }
 
+            if remove_empty_content {
+                modified = true;
+                if let Some(obj) = candidate.as_object_mut() {
+                    obj.remove("content");
+                }
+            }
+
             if candidate_has_content {
                 suppressed_all = false;
             }
         }
 
-        if suppressed_all && !has_usage {
+        if suppressed_all {
             return Vec::new();
         }
         if modified {

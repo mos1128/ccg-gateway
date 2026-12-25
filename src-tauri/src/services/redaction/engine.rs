@@ -525,6 +525,59 @@ impl UnmaskResolver {
         (output, changed)
     }
 
+    /// 流式增量扫描并还原 `buf` 中已确定不会被后续分片推翻的占位符。
+    ///
+    /// 与整段 `LeftmostLongest` 严格等价：只有当匹配起点落在 `hold_start` 之前时才提交，
+    /// 否则在 `hold_start` 处停下并把可能继续变长或形成更靠左匹配的尾巴留在 `buf` 中。
+    /// 所有索引均作用于未转义的原始 `buf`，已还原明文仅写入返回值，绝不回灌 `buf`。
+    pub fn push_streaming(&self, buf: &mut String, escape_json_inner: bool) -> String {
+        if buf.is_empty() {
+            return String::new();
+        }
+        let tail_min = buf.len().saturating_sub(self.max_key_len.saturating_sub(1));
+        let mut output = String::with_capacity(buf.len());
+        let mut cursor = 0usize;
+        let mut stopped_early = false;
+
+        for mat in self.ac.find_iter(buf.as_str()) {
+            if mat.start() < cursor {
+                continue;
+            }
+            if mat.start() >= tail_min {
+                let hold_len = self.longest_prefix_suffix_len(&buf[cursor..]);
+                let hold_start = buf.len() - hold_len;
+                if mat.start() >= hold_start {
+                    output.push_str(&buf[cursor..hold_start]);
+                    cursor = hold_start;
+                    stopped_early = true;
+                    break;
+                }
+            }
+            output.push_str(&buf[cursor..mat.start()]);
+            let original = &self.originals[mat.pattern().as_usize()];
+            if escape_json_inner {
+                output.push_str(&json_escape_inner(original));
+            } else {
+                output.push_str(original);
+            }
+            cursor = mat.end();
+        }
+
+        if !stopped_early {
+            let hold_len = self.longest_prefix_suffix_len(&buf[cursor..]);
+            let safe_end = buf.len() - hold_len;
+            output.push_str(&buf[cursor..safe_end]);
+            cursor = safe_end;
+        }
+
+        if cursor == buf.len() {
+            buf.clear();
+        } else if cursor > 0 {
+            buf.drain(..cursor);
+        }
+        output
+    }
+
     /// 返回 `text` 末尾最长可能是某个占位符真前缀的字节数（按 UTF-8 字符边界对齐）。
     pub fn longest_prefix_suffix_len(&self, text: &str) -> usize {
         if text.is_empty() || self.max_key_len <= 1 {
@@ -575,12 +628,7 @@ impl TextUnmaskBuffer {
             return String::new();
         }
         self.buf.push_str(delta);
-        let (replaced, _) = resolver.replace_complete(&self.buf, self.escape_json_inner);
-        let hold_len = resolver.longest_prefix_suffix_len(&replaced);
-        let emit_end = replaced.len() - hold_len;
-        let emit = replaced[..emit_end].to_string();
-        self.buf = replaced[emit_end..].to_string();
-        emit
+        resolver.push_streaming(&mut self.buf, self.escape_json_inner)
     }
 
     pub fn flush(&mut self, resolver: &UnmaskResolver) -> String {

@@ -21,6 +21,7 @@ fn extract_safe_headers(headers: &HeaderMap) -> Vec<(String, String)> {
         "host",
         "content-length",
         "content-type",
+        "content-encoding",
         "accept",
         "accept-encoding",
         "authorization",
@@ -615,6 +616,8 @@ pub fn set_auth_header(
     }
     match protocol {
         Protocol::AnthropicMessages | Protocol::OpenaiChat | Protocol::OpenaiResponses => {
+            headers.remove("x-api-key");
+            headers.remove("x-goog-api-key");
             if let Ok(value) =
                 reqwest::header::HeaderValue::from_str(&format!("Bearer {}", api_key))
             {
@@ -622,6 +625,8 @@ pub fn set_auth_header(
             }
         }
         Protocol::GeminiGenerateContent => {
+            headers.remove(reqwest::header::AUTHORIZATION);
+            headers.remove("x-api-key");
             if let Ok(value) = reqwest::header::HeaderValue::from_str(api_key) {
                 headers.insert("x-goog-api-key", value);
             }
@@ -791,7 +796,7 @@ pub fn build_probe_request(
                 extra_headers: vec![
                     ("user-agent", default_user_agent(agent_id).to_string()),
                     ("accept", "*/*".to_string()),
-                    ("accept-encoding", "gzip, deflate".to_string()),
+                    ("accept-encoding", "identity".to_string()),
                 ],
                 method: reqwest::Method::POST,
                 streaming: true,
@@ -859,5 +864,67 @@ impl TimeoutConfig {
             idle_timeout: Duration::from_secs(stream_idle_timeout as u64),
             non_stream_timeout: Duration::from_secs(non_stream_timeout as u64),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_auth_header_strips_cross_protocol_headers_and_preserves_when_empty() {
+        for protocol in [
+            Protocol::AnthropicMessages,
+            Protocol::OpenaiChat,
+            Protocol::OpenaiResponses,
+        ] {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert("x-api-key", "old-key".parse().unwrap());
+            headers.insert("x-goog-api-key", "old-goog".parse().unwrap());
+            set_auth_header(&mut headers, "real-key", protocol);
+            assert_eq!(
+                headers.get(reqwest::header::AUTHORIZATION).unwrap(),
+                "Bearer real-key"
+            );
+            assert!(headers.get("x-api-key").is_none());
+            assert!(headers.get("x-goog-api-key").is_none());
+        }
+
+        let mut gem_headers = reqwest::header::HeaderMap::new();
+        gem_headers.insert(
+            reqwest::header::AUTHORIZATION,
+            "Bearer ccg--gemini".parse().unwrap(),
+        );
+        gem_headers.insert("x-api-key", "old-key".parse().unwrap());
+        set_auth_header(&mut gem_headers, "gem-key", Protocol::GeminiGenerateContent);
+        assert_eq!(gem_headers.get("x-goog-api-key").unwrap(), "gem-key");
+        assert!(gem_headers.get(reqwest::header::AUTHORIZATION).is_none());
+        assert!(gem_headers.get("x-api-key").is_none());
+
+        // api_key 为空时原样保留客户端自带认证头
+        let mut passthrough = reqwest::header::HeaderMap::new();
+        passthrough.insert(
+            reqwest::header::AUTHORIZATION,
+            "Bearer client-own".parse().unwrap(),
+        );
+        set_auth_header(&mut passthrough, "", Protocol::GeminiGenerateContent);
+        assert_eq!(
+            passthrough.get(reqwest::header::AUTHORIZATION).unwrap(),
+            "Bearer client-own"
+        );
+    }
+
+    #[test]
+    fn extract_safe_headers_filters_content_encoding() {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", "zstd".parse().unwrap());
+        headers.insert("anthropic-beta", "test-beta".parse().unwrap());
+        let safe = extract_safe_headers(&headers);
+        assert!(safe
+            .iter()
+            .all(|(k, _)| !k.eq_ignore_ascii_case("content-encoding")));
+        assert!(safe
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("anthropic-beta") && v == "test-beta"));
     }
 }

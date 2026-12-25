@@ -514,6 +514,19 @@ fn mask_gemini_request(
 }
 
 fn unmask_gemini_response(body: &mut Value, resolver: &UnmaskResolver) -> bool {
+    match body {
+        Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                changed |= unmask_gemini_object(item, resolver);
+            }
+            changed
+        }
+        _ => unmask_gemini_object(body, resolver),
+    }
+}
+
+fn unmask_gemini_object(body: &mut Value, resolver: &UnmaskResolver) -> bool {
     let Some(candidates) = body.get_mut("candidates").and_then(Value::as_array_mut) else {
         return false;
     };
