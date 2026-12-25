@@ -71,6 +71,31 @@
             </div>
           </div>
         </div>
+
+        <!-- 隐私脱敏 -->
+        <div class="v2-card v2-card-pad">
+          <div class="cfg-head-row">
+            <div class="cfg-head" style="margin-bottom: 0">{{ t('config.redaction.title') }}</div>
+            <el-switch
+              :model-value="redactionConfig.enabled"
+              :loading="redactionSaving"
+              @change="toggleRedactionEnabled"
+            />
+          </div>
+          <button
+            type="button"
+            class="cfg-toggle cfg-action-row cfg-redaction-row"
+            :aria-label="t('config.redaction.manage')"
+            @click="redactionDrawerVisible = true"
+          >
+            <span class="cfg-toggle-c">
+              <span class="cfg-toggle-t">{{ redactionRuleSummary }}</span>
+            </span>
+            <span class="cfg-row-chevron" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+            </span>
+          </button>
+        </div>
       </div>
 
       <!-- 右列 -->
@@ -107,28 +132,30 @@
         <div class="v2-card v2-card-pad">
           <div class="cfg-head">{{ t('config.basic.title') }}</div>
           <label class="cfg-toggle">
-            <span class="cfg-toggle-c"><span class="cfg-toggle-t">{{ t('config.basic.launchOnStartup') }}</span><span class="cfg-toggle-d">{{ t('config.basic.launchOnStartupDesc') }}</span></span>
+            <span class="cfg-toggle-c"><span class="cfg-toggle-t">{{ t('config.basic.launchOnStartup') }}</span></span>
             <el-switch v-model="gatewayForm.launch_on_startup" :loading="gatewaySaving" @change="saveGateway" />
           </label>
           <label class="cfg-toggle">
-            <span class="cfg-toggle-c"><span class="cfg-toggle-t">{{ t('config.basic.silentStartup') }}</span><span class="cfg-toggle-d">{{ t('config.basic.silentStartupDesc') }}</span></span>
+            <span class="cfg-toggle-c"><span class="cfg-toggle-t">{{ t('config.basic.silentStartup') }}</span></span>
             <el-switch v-model="gatewayForm.silent_startup" :loading="gatewaySaving" @change="saveGateway" />
           </label>
           <label class="cfg-toggle">
-            <span class="cfg-toggle-c"><span class="cfg-toggle-t">{{ t('config.basic.minimizeToTray') }}</span><span class="cfg-toggle-d">{{ t('config.basic.minimizeToTrayDesc') }}</span></span>
+            <span class="cfg-toggle-c"><span class="cfg-toggle-t">{{ t('config.basic.minimizeToTray') }}</span></span>
             <el-switch v-model="gatewayForm.minimize_to_tray_on_close" :loading="gatewaySaving" @change="saveGateway" />
           </label>
-          <div class="cfg-toggle cfg-gateway-row">
+          <button
+            type="button"
+            class="cfg-toggle cfg-action-row"
+            :aria-label="t('config.gateway.open')"
+            @click="openGatewaySettings"
+          >
             <span class="cfg-toggle-c">
               <span class="cfg-toggle-t">{{ t('config.gateway.title') }}</span>
-              <span class="cfg-toggle-d">{{ t('config.gateway.desc') }}</span>
             </span>
-            <el-tooltip :content="t('config.gateway.open')" placement="top" effect="light" :show-after="250">
-              <button class="cfg-gateway-open" type="button" :aria-label="t('config.gateway.open')" @click="openGatewaySettings">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
-              </button>
-            </el-tooltip>
-          </div>
+            <span class="cfg-row-chevron" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+            </span>
+          </button>
           <label class="cfg-toggle cfg-accel-row">
             <span class="cfg-toggle-c">
               <span class="cfg-toggle-t">{{ t('config.update.accelEnabled') }}</span>
@@ -306,6 +333,12 @@
         </div>
       </div>
     </V2Drawer>
+
+    <RedactionDrawer
+      v-model="redactionDrawerVisible"
+      :config="redactionConfig"
+      @updated="redactionConfig = $event"
+    />
   </div>
 </template>
 
@@ -315,6 +348,9 @@ import V2Drawer from '@/components/V2Drawer.vue'
 import V2CodeEditor from '@/components/V2CodeEditor.vue'
 import V2CliChips from '@/components/V2CliChips.vue'
 import OverflowText from '@/components/OverflowText.vue'
+import RedactionDrawer from './components/RedactionDrawer.vue'
+import { redactionApi } from '@/api/redaction'
+import type { RedactionConfig } from '@/types/models'
 import { confirm } from '@/utils/confirm'
 import { notify } from '@/utils/notification'
 import { getErrorMessage } from '@/utils/error'
@@ -732,6 +768,7 @@ onMounted(async () => {
   await Promise.all([
     agentStore.agents.length ? Promise.resolve() : agentStore.fetchAgents(),
     settingsStore.fetchSettings(),
+    loadRedactionConfig(),
   ])
   if (!agentStore.isVisible(activeCliTab.value) && agentStore.visibleAgents.length) {
     activeCliTab.value = agentStore.visibleAgents[0].id
@@ -739,6 +776,38 @@ onMounted(async () => {
   if (!updaterStore.settings) void updaterStore.loadSettings()
   loadWebdavSettings()
 })
+
+// ===== 隐私脱敏 =====
+const redactionDrawerVisible = ref(false)
+const redactionSaving = ref(false)
+const redactionConfig = ref<RedactionConfig>({ enabled: false, custom_rules_text: '', rules: [] })
+const enabledRedactionRuleCount = computed(() => redactionConfig.value.rules.filter((rule) => rule.enabled).length)
+const redactionRuleSummary = computed(() => {
+  const count = enabledRedactionRuleCount.value
+  return count ? t('config.redaction.enabledRules', { count }, count) : t('config.redaction.noEnabledRules')
+})
+
+async function loadRedactionConfig() {
+  try {
+    redactionConfig.value = await redactionApi.getConfig()
+  } catch (error) {
+    notify(getErrorMessage(error, t('config.redaction.msg.loadFailed')), 'error')
+  }
+}
+
+async function toggleRedactionEnabled(value: string | number | boolean) {
+  const enabled = Boolean(value)
+  redactionSaving.value = true
+  try {
+    await redactionApi.setEnabled(enabled)
+    redactionConfig.value = { ...redactionConfig.value, enabled }
+    notify(enabled ? t('config.redaction.msg.enabled') : t('config.redaction.msg.disabled'))
+  } catch (error) {
+    notify(getErrorMessage(error, t('config.msg.updateFailed')), 'error')
+  } finally {
+    redactionSaving.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -750,6 +819,8 @@ onMounted(async () => {
 
 
 .cfg-head { font-size: var(--v2-fs-base); font-weight: var(--v2-fw-semibold); color: var(--v2-text); margin-bottom: 16px; }
+.cfg-head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.cfg-redaction-row { padding-bottom: 0; border-bottom: none; }
 .cfg-tabs { margin-bottom: 18px; }
 
 .cfg-dir { position: relative; display: flex; align-items: center; }
@@ -873,7 +944,6 @@ onMounted(async () => {
 .cfg-toggle:last-child { border-bottom: none; }
 .cfg-toggle-c { min-width: 0; }
 .cfg-toggle-t { display: block; font-size: var(--v2-fs-sm); font-weight: var(--v2-fw-medium); color: var(--v2-text); }
-.cfg-toggle-d { display: block; margin-top: 3px; font-size: var(--v2-fs-xs); line-height: 1.4; color: var(--v2-text-3); }
 
 .cfg-timeout-grid {
   display: grid;
@@ -920,22 +990,51 @@ onMounted(async () => {
   padding-right: 32px;
 }
 
-.cfg-gateway-open {
+.cfg-action-row {
+  position: relative;
+  width: calc(100% + 20px);
+  margin: 0 -10px;
+  padding: 10px 10px;
+  background: transparent;
+  border: none;
+  border-bottom: none;
+  border-radius: var(--v2-r-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.cfg-action-row:not(.cfg-redaction-row)::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 1px;
+  background: var(--v2-surface-2);
+  transition: opacity 0.15s;
+}
+.cfg-action-row:hover {
+  background: var(--v2-surface-2);
+}
+.cfg-action-row:not(.cfg-redaction-row):hover::after {
+  opacity: 0;
+}
+.cfg-action-row.cfg-redaction-row {
+  padding: 10px 10px;
+  margin-top: 2px;
+  border-bottom: none;
+}
+.cfg-row-chevron {
   width: 30px;
   height: 30px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: none;
-  background: transparent;
   color: var(--v2-text-3);
-  border-radius: var(--v2-r-sm);
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition: color 0.15s;
 }
-.cfg-gateway-open:hover {
-  background: var(--v2-surface-2);
+.cfg-action-row:hover .cfg-row-chevron {
   color: var(--v2-text);
 }
 

@@ -241,6 +241,17 @@
         </div>
         <div class="v2-hint">{{ t('providers.billing.multiplierHint') }}</div>
       </div>
+      <div class="dr-sec-title dr-price-title">{{ t('providers.redaction.title') }}</div>
+      <div class="v2-field dr-multiplier-field">
+        <label class="v2-label">{{ t('providers.redaction.modeLabel') }}</label>
+        <AppSelect
+          :model-value="form.redaction_mode"
+          :options="redactionModeOptions"
+          width="100%"
+          @change="value => form.redaction_mode = value as RedactionMode"
+        />
+        <div class="v2-hint">{{ t('providers.redaction.hint') }}</div>
+      </div>
     </div>
   </V2Drawer>
 </template>
@@ -252,7 +263,7 @@ import AppSelect from '@/components/AppSelect.vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown, InfoFilled } from '@element-plus/icons-vue'
 import { CONVERTIBLE_PROTOCOLS, PROTOCOL_LABELS } from '@/types/models'
-import type { Protocol, ProviderModelsResponse } from '@/types/models'
+import type { Protocol, ProviderModelsResponse, RedactionMode } from '@/types/models'
 
 interface ProviderEditForm {
   protocol: Protocol | ''
@@ -262,6 +273,7 @@ interface ProviderEditForm {
   custom_useragent: string
   price_multiplier: number
   translate_max_tokens: number
+  redaction_mode: RedactionMode
   model_maps: Array<{ source_model: string; target_model: string; enabled: boolean }>
   model_blacklist: Array<{ model_pattern: string }>
   blacklist_tiers: Array<{ failure_count: number; blacklist_minutes: number }>
@@ -314,6 +326,11 @@ const protocolOptions = computed(() => props.protocols.map((protocol) => ({
   value: protocol,
   label: needsTranslate(protocol) ? `${t('providers.form.convertTag')}${PROTOCOL_LABELS[protocol]}` : PROTOCOL_LABELS[protocol],
 })))
+const redactionModeOptions = computed(() => [
+  { value: 'inherit', label: t('providers.redaction.inherit') },
+  { value: 'force_on', label: t('providers.redaction.forceOn') },
+  { value: 'force_off', label: t('providers.redaction.forceOff') },
+])
 const translated = computed(() => needsTranslate(props.form.protocol as Protocol))
 
 const providerModels = computed(() => props.modelSync?.models ?? [])

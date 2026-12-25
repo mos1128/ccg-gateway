@@ -123,6 +123,14 @@ export default {
     multiplierLabel: '模型倍率',
     multiplierHint: '实际价格 = 全局价目表价格 × 倍率，留空按官方价（1×）计；价目表在列表页「价格」中同步'
   },
+  redaction: {
+    title: '隐私脱敏',
+    modeLabel: '脱敏策略',
+    inherit: '跟随全局',
+    forceOn: '强制开启',
+    forceOff: '强制关闭',
+    hint: '可在可信官方/本地渠道上设为「强制关闭」，在第三方中转上保持「跟随全局」或「强制开启」'
+  },
   row: {
     dragAria: '拖拽排序',
     translateTip: '端点类型与 Agent 协议不同，转发时自动转换',

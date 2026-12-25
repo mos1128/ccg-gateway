@@ -63,20 +63,79 @@ export default {
   basic: {
     title: '基础配置',
     launchOnStartup: '开机自启',
-    launchOnStartupDesc: '登录系统后自动启动 CCG Gateway',
     silentStartup: '静默启动',
-    silentStartupDesc: '启动时不显示主窗口，仅在托盘运行',
-    minimizeToTray: '关闭时最小化到托盘',
-    minimizeToTrayDesc: '点关闭按钮时隐藏窗口，应用继续后台运行'
+    minimizeToTray: '关闭时最小化到托盘'
   },
   gateway: {
     title: '网关设置',
-    desc: '监听地址、端口、数据目录与日志级别',
     open: '打开'
   },
   update: {
     accelEnabled: '使用 GitHub 加速',
     resetDefault: '恢复默认'
+  },
+  redaction: {
+    title: '隐私脱敏',
+    manageTitle: '隐私脱敏规则',
+    enabledRules: '已启用 {count} 条规则',
+    noEnabledRules: '未启用规则',
+    manage: '管理规则',
+    tabs: {
+      builtin: '内置规则',
+      custom: '自定义规则',
+      test: '效果测试'
+    },
+    categories: {
+      ai_cloud: '云厂商与 AI 密钥',
+      credentials: '通用加密凭据',
+      database: '数据库连接串',
+      config_secrets: '配置文件赋值',
+      pii: '个人隐私与内网地址'
+    },
+    builtinNames: {
+      builtin_anthropic_key: 'Anthropic API Key',
+      builtin_openai_key: 'OpenAI API Key',
+      builtin_github_token: 'GitHub Token',
+      builtin_aws_access_key: 'AWS Access Key',
+      builtin_google_api_key: 'Google API Key',
+      builtin_aliyun_key: '阿里云 AccessKey',
+      builtin_private_key_pem: 'PEM 私钥块',
+      builtin_jwt_token: 'JWT Token',
+      builtin_bearer_token: 'Authorization Bearer',
+      builtin_db_uri_password: '数据库 URI 密码',
+      builtin_kv_secret: '配置文件密码赋值',
+      builtin_private_ipv4: '内网 IPv4（保留格式）',
+      builtin_email: '邮箱地址（保留格式）',
+      builtin_cn_phone: '中国大陆手机号',
+      builtin_cn_id_card: '中国大陆身份证号'
+    },
+    custom: {
+      fileName: 'custom-rules.txt',
+      activeCount: '{count} 条生效',
+      placeholder: '# 1. 每行写一个敏感词（自动替换为固定占位符）\norders_prod\nmy-super-secret\n\n# 2. 指定假名（推荐用于内部域名、库名）\ncompany.com => corp.example.com',
+      helpTitle: '支持的行格式（# 开头为注释）',
+      helpExactTitle: '敏感词（自动生成确定性占位符）',
+      helpAliasTitle: '指定假名（保留域名/结构语义）',
+      helpRegexTitle: '高级：正则表达式',
+      save: '保存',
+      saved: '自定义规则已保存'
+    },
+    test: {
+      inputPlaceholder: '粘贴包含密钥、数据库连接串、自定义词的文本',
+      fillSample: '填入示例',
+      run: '运行测试',
+      maskedLabel: '脱敏后（发往上游）',
+      restoredLabel: '还原后（返回本地）',
+      matchesLabel: '命中记录（{count}）',
+      noMatch: '未命中任何已启用规则',
+      sampleText: '连接 postgres://admin:MySuperSecret99@10.0.1.5:5432/orders_prod 超时\nANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345\nAuthorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789'
+    },
+    msg: {
+      enabled: '已开启全局脱敏，长对话下一轮将重建一次提示词缓存',
+      disabled: '已关闭全局脱敏，长对话下一轮将重建一次提示词缓存',
+      loadFailed: '读取脱敏配置失败',
+      testFailed: '测试失败'
+    }
   },
   msg: {
     presetInvalid: '配置格式错误，请修正后再保存',

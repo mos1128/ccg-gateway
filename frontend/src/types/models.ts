@@ -250,6 +250,10 @@ export interface ModelPriceCatalogEntry {
   fetched_at: number
 }
 
+export type RedactionMode = 'inherit' | 'force_on' | 'force_off'
+export type RedactionRuleKind = 'exact' | 'regex'
+export type RedactionCategory = 'ai_cloud' | 'credentials' | 'database' | 'config_secrets' | 'pii' | 'custom'
+
 export interface Provider {
   id: number
   cli_type: CliType
@@ -267,6 +271,7 @@ export interface Provider {
   price_multiplier: number
   /** 转成 Anthropic 协议时源请求没给 max_tokens 的兜底值，按上游模型的上限设。 */
   translate_max_tokens: number
+  redaction_mode: RedactionMode
   model_maps: ModelMap[]
   model_blacklist: ModelBlacklist[]
   /** 阶梯熔断档位，按失败次数升序。 */
@@ -285,6 +290,7 @@ export interface ProviderCreate {
   custom_useragent?: string
   price_multiplier?: number
   translate_max_tokens?: number
+  redaction_mode?: RedactionMode
   model_maps?: ModelMap[]
   model_blacklist?: ModelBlacklist[]
   blacklist_tiers?: BlacklistTier[]
@@ -300,6 +306,7 @@ export interface ProviderUpdate {
   custom_useragent?: string
   price_multiplier?: number
   translate_max_tokens?: number
+  redaction_mode?: RedactionMode
   model_maps?: ModelMap[]
   model_blacklist?: ModelBlacklist[]
   blacklist_tiers?: BlacklistTier[]
@@ -830,4 +837,43 @@ export interface SystemLogListResponse {
   total: number
   page: number
   page_size: number
+}
+
+// Redaction types
+export interface RedactionRule {
+  id: number
+  rule_key: string | null
+  name: string
+  category: RedactionCategory | string
+  kind: RedactionRuleKind
+  pattern: string
+  replacement: string
+  filter_mode: string
+  enabled: boolean
+  is_builtin: boolean
+  sort_order: number
+  created_at: number
+  updated_at: number
+}
+
+export interface RedactionConfig {
+  enabled: boolean
+  custom_rules_text: string
+  rules: RedactionRule[]
+}
+
+export interface RedactionRuleUpdate {
+  enabled: boolean
+}
+
+export interface RedactionMatchItem {
+  rule_name: string
+  placeholder: string
+  original: string
+}
+
+export interface RedactionTestResult {
+  masked_text: string
+  restored_text: string
+  matches: RedactionMatchItem[]
 }

@@ -123,6 +123,14 @@ export default {
     multiplierLabel: 'Model multiplier',
     multiplierHint: 'Final price = global price catalog price × multiplier; leave empty to bill at the official price (1×); the catalog is synced from "Pricing" on the list page'
   },
+  redaction: {
+    title: 'Privacy Redaction',
+    modeLabel: 'Redaction mode',
+    inherit: 'Follow global',
+    forceOn: 'Force on',
+    forceOff: 'Force off',
+    hint: 'Set "Force off" for trusted direct/local channels, or keep "Follow global" / "Force on" for third-party relays'
+  },
   row: {
     dragAria: 'Drag to reorder',
     translateTip: 'Endpoint type differs from the Agent protocol; requests are converted automatically',

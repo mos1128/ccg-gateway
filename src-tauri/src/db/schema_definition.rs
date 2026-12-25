@@ -97,7 +97,7 @@ impl DatabaseSchema {
     /// 获取当前主数据库 Schema
     pub fn current() -> Self {
         Self {
-            version: 44,
+            version: 46,
             tables: Self::define_main_tables(),
             indexes: Vec::new(),
         }
@@ -228,6 +228,12 @@ impl DatabaseSchema {
                         data_type: "INTEGER".to_string(),
                         nullable: false,
                         default_value: Some("32000".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "redaction_mode".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: false,
+                        default_value: Some("'inherit'".to_string()),
                     },
                 ],
                 primary_key: vec!["id".to_string()],
@@ -836,6 +842,24 @@ impl DatabaseSchema {
                         nullable: false,
                         default_value: Some("'https://gh-proxy.com/'".to_string()),
                     },
+                    ColumnDefinition {
+                        name: "redaction_enabled".to_string(),
+                        data_type: "INTEGER".to_string(),
+                        nullable: false,
+                        default_value: Some("0".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "redaction_salt".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: false,
+                        default_value: Some("''".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "redaction_custom_text".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: false,
+                        default_value: Some("''".to_string()),
+                    },
                 ],
                 primary_key: vec!["id".to_string()],
                 unique_constraints: vec![],
@@ -1187,6 +1211,96 @@ impl DatabaseSchema {
                 ],
                 primary_key: vec!["id".to_string()],
                 unique_constraints: vec![vec!["skill_key".to_string()]],
+            },
+        );
+
+        // redaction_rules 表（敏感数据脱敏规则）
+        tables.insert(
+            "redaction_rules".to_string(),
+            TableDefinition {
+                name: "redaction_rules".to_string(),
+                columns: vec![
+                    ColumnDefinition {
+                        name: "id".to_string(),
+                        data_type: "INTEGER".to_string(),
+                        nullable: false,
+                        default_value: None,
+                    },
+                    ColumnDefinition {
+                        name: "rule_key".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: true,
+                        default_value: None,
+                    },
+                    ColumnDefinition {
+                        name: "name".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: false,
+                        default_value: None,
+                    },
+                    ColumnDefinition {
+                        name: "category".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: false,
+                        default_value: Some("'custom'".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "kind".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: false,
+                        default_value: Some("'exact'".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "pattern".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: false,
+                        default_value: None,
+                    },
+                    ColumnDefinition {
+                        name: "replacement".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: false,
+                        default_value: Some("''".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "filter_mode".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: false,
+                        default_value: Some("'none'".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "enabled".to_string(),
+                        data_type: "INTEGER".to_string(),
+                        nullable: false,
+                        default_value: Some("1".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "is_builtin".to_string(),
+                        data_type: "INTEGER".to_string(),
+                        nullable: false,
+                        default_value: Some("0".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "sort_order".to_string(),
+                        data_type: "INTEGER".to_string(),
+                        nullable: false,
+                        default_value: Some("0".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "created_at".to_string(),
+                        data_type: "INTEGER".to_string(),
+                        nullable: false,
+                        default_value: None,
+                    },
+                    ColumnDefinition {
+                        name: "updated_at".to_string(),
+                        data_type: "INTEGER".to_string(),
+                        nullable: false,
+                        default_value: None,
+                    },
+                ],
+                primary_key: vec!["id".to_string()],
+                unique_constraints: vec![],
             },
         );
 

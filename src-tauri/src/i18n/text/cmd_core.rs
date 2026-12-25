@@ -527,6 +527,15 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
             Lang::Zh => "YAML 格式错误: {}",
             Lang::En => "Invalid YAML: {}",
         },
+        // redaction_commands.rs
+        "err.redaction.line_invalid_regex" => match lang {
+            Lang::Zh => "第 {} 行正则表达式无效: {}",
+            Lang::En => "Invalid regular expression on line {}: {}",
+        },
+        "err.redaction.not_found" => match lang {
+            Lang::Zh => "脱敏规则不存在",
+            Lang::En => "Redaction rule not found",
+        },
         _ => return None,
     };
     Some(text)

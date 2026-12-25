@@ -14,6 +14,7 @@ pub struct AppState {
     pub stats_db: SqlitePool,
     pub app_handle: AppHandle,
     pub http_client: HttpClient,
+    pub redaction: Arc<crate::services::redaction::RedactionRuntime>,
 }
 
 pub fn create_router(state: AppState) -> Router {

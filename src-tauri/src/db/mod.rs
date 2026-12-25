@@ -350,6 +350,23 @@ async fn init_default_data(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 
     let _ = skill::ensure_default_skill_repos();
 
+    // 初始化脱敏盐值（仅为空时生成一次，保证跨重启占位符稳定）
+    let current_salt: Option<String> =
+        sqlx::query_scalar("SELECT redaction_salt FROM gateway_settings WHERE id = 1")
+            .fetch_optional(pool)
+            .await?;
+    if current_salt.as_deref().unwrap_or("").is_empty() {
+        let salt = uuid::Uuid::new_v4().simple().to_string();
+        sqlx::query(
+            "UPDATE gateway_settings SET redaction_salt = ? WHERE id = 1 AND redaction_salt = ''",
+        )
+        .bind(salt)
+        .execute(pool)
+        .await?;
+    }
+
+    crate::services::redaction::ensure_builtin_rules(pool).await?;
+
     Ok(())
 }
 

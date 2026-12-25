@@ -12,6 +12,7 @@ pub mod protocol;
 pub mod provider;
 pub mod provider_profile;
 pub mod proxy;
+pub mod redaction;
 pub mod routing;
 pub mod scheduler;
 pub mod skill;

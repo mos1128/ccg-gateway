@@ -78,6 +78,14 @@ fn normalize_translate_max_tokens(value: Option<i64>) -> i64 {
         .max(1024)
 }
 
+fn normalize_redaction_mode(value: Option<&str>) -> Result<String> {
+    let mode = value.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("inherit");
+    match mode {
+        "inherit" | "force_on" | "force_off" => Ok(mode.to_string()),
+        _ => Err(crate::tr!("err.provider_cmd.redaction_mode_invalid", mode)),
+    }
+}
+
 /// 阶梯档位归一化：次数 1-50、时长 1-10080 分钟（最长一周），同次数去重。
 /// 空列表回退默认一档（5 次拉黑 10 分钟），保证熔断判定永远有档可用。
 fn normalize_blacklist_tiers(
@@ -170,10 +178,11 @@ async fn insert_provider_record(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     values: ProviderInsert<'_>,
 ) -> Result<i64> {
+    let redaction_mode = normalize_redaction_mode(values.input.redaction_mode.as_deref())?;
     let result = sqlx::query(
         r#"
-        INSERT INTO providers (cli_type, profile, protocol, name, base_url, api_key, enabled, consecutive_failures, sort_order, custom_useragent, created_at, updated_at, price_multiplier, translate_max_tokens)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 0, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM providers WHERE cli_type = ? AND profile = ?), ?, ?, ?, ?, ?)
+        INSERT INTO providers (cli_type, profile, protocol, name, base_url, api_key, enabled, consecutive_failures, sort_order, custom_useragent, created_at, updated_at, price_multiplier, translate_max_tokens, redaction_mode)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM providers WHERE cli_type = ? AND profile = ?), ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(values.cli_type)
@@ -192,6 +201,7 @@ async fn insert_provider_record(
     .bind(normalize_translate_max_tokens(
         values.input.translate_max_tokens,
     ))
+    .bind(redaction_mode)
     .execute(&mut **tx)
     .await
     .map_err(map_db_error)?;
@@ -652,6 +662,15 @@ pub async fn update_provider(
         updates.push("translate_max_tokens = ?".to_string());
         has_updates = true;
     }
+    let normalized_redaction_mode = input
+        .redaction_mode
+        .as_deref()
+        .map(|mode| normalize_redaction_mode(Some(mode)))
+        .transpose()?;
+    if normalized_redaction_mode.is_some() {
+        updates.push("redaction_mode = ?".to_string());
+        has_updates = true;
+    }
 
     let mut tx = db.begin().await.map_err(|e| e.to_string())?;
     if has_updates {
@@ -690,6 +709,9 @@ pub async fn update_provider(
         }
         if input.translate_max_tokens.is_some() {
             q = q.bind(normalize_translate_max_tokens(input.translate_max_tokens));
+        }
+        if let Some(ref mode) = normalized_redaction_mode {
+            q = q.bind(mode);
         }
 
         q.bind(id).execute(&mut *tx).await.map_err(map_db_error)?;

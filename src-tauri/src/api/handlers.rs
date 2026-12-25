@@ -1,7 +1,7 @@
 use axum::{
     body::Body,
     extract::State,
-    http::{Response, StatusCode},
+    http::{HeaderValue, Response, StatusCode},
 };
 use bytes::Bytes;
 use flate2::read::{DeflateDecoder, GzDecoder, ZlibDecoder};
@@ -25,7 +25,7 @@ use crate::services::proxy::{
 use crate::services::routing::get_available_providers;
 use crate::services::{
     agent as agent_service, protocol as protocol_service, provider as provider_service,
-    stats as stats_service, translate,
+    redaction, stats as stats_service, translate,
 };
 
 const RESPONSE_FILTERED_HEADERS: &[&str] = &[
@@ -418,6 +418,9 @@ pub async fn proxy_handler_catchall(
     };
 
     let model_mapping_enabled = agent.features.model_mapping.enabled;
+    let redaction_engine = state.redaction.snapshot();
+    // 故障转移重试多个开启脱敏的渠道时，同一请求体只脱敏一次。
+    let mut cached_redaction: Option<(Vec<u8>, redaction::RedactionMap)> = None;
     // 阶梯熔断下的故障转移：渠道失败（超时、5xx、429 等）在网关内重试，
     // 每次失败计入连续失败计数，命中熔断档位即拉黑并切换下一个服务商；
     // 凭证/资源错误（401/403/404）不会自愈，直接按最小档拉黑；
@@ -455,6 +458,36 @@ pub async fn proxy_handler_catchall(
         let translate_max_tokens = provider.translate_max_tokens.max(1024);
         // 事后整流：这一轮已经剥掉过历史里的思考块，不再重复剥。
         let mut rectified = false;
+        let provider_redacts = redaction_engine.is_active_for_provider(&provider.redaction_mode)
+            && redaction_engine.has_active_rules();
+        let (effective_body, unmask_resolver) = if provider_redacts {
+            let (masked, map) = cached_redaction.get_or_insert_with(|| {
+                let mut map = redaction::RedactionMap::new();
+                let next_body = serde_json::from_slice::<Value>(&body_bytes)
+                    .ok()
+                    .and_then(|mut parsed| {
+                        if redaction::mask_request_json(
+                            protocol,
+                            &mut parsed,
+                            &redaction_engine,
+                            &mut map,
+                        ) {
+                            serde_json::to_vec(&parsed).ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| body_bytes.clone());
+                state.redaction.record_recent(&map);
+                (next_body, map)
+            });
+            (
+                masked.as_slice(),
+                state.redaction.build_unmask_resolver(map),
+            )
+        } else {
+            (body_bytes.as_slice(), None)
+        };
 
         let mut attempt = 0usize;
         loop {
@@ -479,21 +512,21 @@ pub async fn proxy_handler_catchall(
                         &provider_with_maps.model_maps,
                     );
                     (
-                        body_bytes.clone(),
+                        effective_body.to_vec(),
                         mapping.path,
                         mapping.source_model,
                         mapping.target_model,
                     )
                 }
                 Protocol::GeminiGenerateContent => (
-                    body_bytes.clone(),
+                    effective_body.to_vec(),
                     full_path.clone(),
                     extract_model_from_path(&full_path),
                     None,
                 ),
                 _ if model_mapping_enabled => {
                     let mapping =
-                        apply_body_model_mapping(&provider_with_maps, &body_bytes, &full_path);
+                        apply_body_model_mapping(&provider_with_maps, effective_body, &full_path);
                     (
                         mapping.body,
                         mapping.path,
@@ -502,9 +535,9 @@ pub async fn proxy_handler_catchall(
                     )
                 }
                 _ => (
-                    body_bytes.clone(),
+                    effective_body.to_vec(),
                     full_path.clone(),
-                    extract_model_from_body(&body_bytes),
+                    extract_model_from_body(effective_body),
                     None,
                 ),
             };
@@ -565,6 +598,20 @@ pub async fn proxy_handler_catchall(
                     streaming,
                 )
             });
+            // 开启脱敏且不走协议转换时，保留客户端 Accept-Encoding 指纹，但过滤网关不支持解压的编码。
+            let redaction_headers = (provider_redacts && translate_path.is_none()).then(|| {
+                let mut cloned = headers.clone();
+                if let Some(filtered) = cloned
+                    .get(axum::http::header::ACCEPT_ENCODING)
+                    .and_then(|v| v.to_str().ok())
+                    .map(redaction::filter_supported_accept_encoding)
+                {
+                    if let Ok(val) = HeaderValue::from_str(&filtered) {
+                        cloned.insert(axum::http::header::ACCEPT_ENCODING, val);
+                    }
+                }
+                cloned
+            });
             let upstream_url =
                 crate::services::proxy::join_upstream_url(&provider.base_url, &final_path);
             let request = match crate::services::proxy::build_upstream_request(
@@ -572,7 +619,10 @@ pub async fn proxy_handler_catchall(
                 provider,
                 upstream_protocol,
                 &upstream_url,
-                adapted_headers.as_ref().unwrap_or(&headers),
+                adapted_headers
+                    .as_ref()
+                    .or(redaction_headers.as_ref())
+                    .unwrap_or(&headers),
                 final_body,
                 reqwest::Method::from_bytes(method.as_str().as_bytes())
                     .unwrap_or(reqwest::Method::GET),
@@ -631,6 +681,7 @@ pub async fn proxy_handler_catchall(
                     identity,
                     upstream_protocol,
                     &tool_shapes,
+                    unmask_resolver.clone(),
                     model_id.as_deref(),
                     method.as_ref(),
                     &raw_full_path,
@@ -652,6 +703,7 @@ pub async fn proxy_handler_catchall(
                     identity,
                     upstream_protocol,
                     &tool_shapes,
+                    unmask_resolver.clone(),
                     model_id.as_deref(),
                     method.as_ref(),
                     &raw_full_path,
@@ -758,13 +810,29 @@ async fn handle_passthrough_request(
     body: Body,
     full_path: &str,
 ) -> Result<Response<Body>, StatusCode> {
-    let body_bytes = match axum::body::to_bytes(body, 20 * 1024 * 1024).await {
+    let mut body_bytes = match axum::body::to_bytes(body, 20 * 1024 * 1024).await {
         Ok(bytes) => bytes.to_vec(),
         Err(e) => {
             tracing::error!(error = %e, "Failed to read passthrough request body");
             return Err(StatusCode::BAD_REQUEST);
         }
     };
+
+    // 对 count_tokens 等带消息体的辅助端点同步脱敏，避免泄露敏感文本。
+    let path_lower = full_path.to_ascii_lowercase();
+    if path_lower.contains("count_tokens") || path_lower.contains("counttokens") {
+        let engine = state.redaction.snapshot();
+        if engine.is_active_for_provider(&provider.redaction_mode) && engine.has_active_rules() {
+            let mut map = redaction::RedactionMap::new();
+            if let Ok(mut parsed) = serde_json::from_slice::<Value>(&body_bytes) {
+                if redaction::mask_request_json(upstream_protocol, &mut parsed, &engine, &mut map) {
+                    if let Ok(serialized) = serde_json::to_vec(&parsed) {
+                        body_bytes = serialized;
+                    }
+                }
+            }
+        }
+    }
 
     // 客户端带上来的网关令牌要先归一，否则 x-api-key 会盖掉下面写进去的真实凭证。
     let mut headers = client_headers.clone();
@@ -1378,7 +1446,11 @@ fn stream_error_event_with_message(protocol: Protocol, message: &str) -> Bytes {
 
 /// Drain complete SSE events from a rolling buffer. Incomplete events stay in
 /// the buffer so an error split across network chunks is still recognized.
-fn drain_sse_events(buffer: &mut Vec<u8>, protocol: Protocol) -> (Bytes, Option<String>) {
+fn drain_sse_events(
+    buffer: &mut Vec<u8>,
+    protocol: Protocol,
+    mut unmasker: Option<&mut redaction::SseUnmasker>,
+) -> (Bytes, Option<String>) {
     const MAX_PENDING_EVENT_BYTES: usize = 2 * 1024 * 1024;
     let mut output = Vec::new();
     let mut error_message = None;
@@ -1392,7 +1464,11 @@ fn drain_sse_events(buffer: &mut Vec<u8>, protocol: Protocol) -> (Bytes, Option<
             buffer.clear();
             break;
         }
-        output.extend_from_slice(&event);
+        if let Some(unmasker) = unmasker.as_deref_mut() {
+            output.extend_from_slice(&unmasker.process_event(&event));
+        } else {
+            output.extend_from_slice(&event);
+        }
     }
 
     // A malformed or unusually large event must not hold the stream forever.
@@ -1479,7 +1555,7 @@ async fn read_stream_prefix<S>(
     timeout: std::time::Duration,
 ) -> Result<StreamPrefix, StreamStartFailure>
 where
-    S: Stream<Item = Result<Bytes, reqwest::Error>> + Unpin,
+    S: Stream<Item = std::io::Result<Bytes>> + Unpin,
 {
     const MAX_PREFIX_BYTES: usize = 1024 * 1024;
     let deadline = Instant::now() + timeout;
@@ -1542,9 +1618,9 @@ fn translated_stream<S>(
     collected: Arc<Mutex<Vec<Bytes>>>,
     truncated: Arc<Mutex<bool>>,
     completed: Arc<Mutex<bool>>,
-) -> impl Stream<Item = Result<Bytes, reqwest::Error>>
+) -> impl Stream<Item = std::io::Result<Bytes>>
 where
-    S: Stream<Item = Result<Bytes, reqwest::Error>> + Send + 'static,
+    S: Stream<Item = std::io::Result<Bytes>> + Send + 'static,
 {
     async_stream::stream! {
         let mut upstream = Box::pin(upstream);
@@ -1625,14 +1701,25 @@ fn serialize_reqwest_headers(headers: &reqwest::header::HeaderMap) -> String {
 }
 
 fn copy_response_headers(
+    builder: axum::http::response::Builder,
+    headers: &reqwest::header::HeaderMap,
+) -> axum::http::response::Builder {
+    copy_response_headers_filtered(builder, headers, false)
+}
+
+fn copy_response_headers_filtered(
     mut builder: axum::http::response::Builder,
     headers: &reqwest::header::HeaderMap,
+    strip_content_encoding: bool,
 ) -> axum::http::response::Builder {
     for (name, value) in headers.iter() {
         if RESPONSE_FILTERED_HEADERS
             .iter()
             .any(|h| name.as_str().eq_ignore_ascii_case(h))
         {
+            continue;
+        }
+        if strip_content_encoding && name.as_str().eq_ignore_ascii_case("content-encoding") {
             continue;
         }
 
@@ -1807,6 +1894,7 @@ async fn handle_streaming_request(
     identity: RequestIdentity,
     upstream_protocol: Protocol,
     tool_shapes: &translate::ToolShapes,
+    unmask_resolver: Option<Arc<redaction::UnmaskResolver>>,
     model_id: Option<&str>,
     client_method: &str,
     client_path: &str,
@@ -1959,45 +2047,71 @@ async fn handle_streaming_request(
     let collected_chunks = Arc::new(Mutex::new(Vec::<Bytes>::new()));
     let body_truncated_flag = Arc::new(Mutex::new(false));
 
-    let upstream_encoded = has_body_encoding(
-        resp_headers
-            .get("content-encoding")
-            .and_then(|value| value.to_str().ok()),
-    );
-    // 转换必须读明文。请求已经要过 identity，上游还压缩就交给下一个服务商。
-    if translating && upstream_encoded {
-        let message = crate::tr!("err.proxy.compressed_stream");
-        tracing::warn!(provider_id, provider = provider_name, error = %message, "Compressed upstream stream cannot be translated");
-        log_info.set_gateway_error("compressed_stream", message.clone(), serde_json::json!({}));
-        let elapsed = start_time.elapsed().as_millis() as i64;
-        record_request_stats(
-            state,
-            &identity,
-            provider_name,
-            model_id,
-            Some(StatusCode::BAD_GATEWAY.as_u16()),
-            elapsed,
-            elapsed,
-            TokenUsage::default(),
-            client_method,
-            client_path,
-            source_model,
-            target_model,
-            Some(log_info),
-            request_log_id,
-        )
-        .await;
-        if let Some(guard) = &cancel_guard {
-            guard.disarm();
+    let content_encoding_header = resp_headers
+        .get("content-encoding")
+        .and_then(|value| value.to_str().ok());
+    let upstream_encoded = has_body_encoding(content_encoding_header);
+    let needs_plaintext_stream = translating || unmask_resolver.is_some();
+    let (decoded_upstream, decompressed_in_gateway) = if needs_plaintext_stream && upstream_encoded
+    {
+        match redaction::decompress_response_stream(
+            response.bytes_stream(),
+            content_encoding_header,
+        ) {
+            Ok(pair) => pair,
+            Err(unsupported) => {
+                let message = crate::tr!("err.proxy.compressed_stream");
+                tracing::warn!(
+                    provider_id,
+                    provider = provider_name,
+                    encoding = %unsupported,
+                    error = %message,
+                    "Unsupported compressed upstream stream"
+                );
+                log_info.set_gateway_error(
+                    "compressed_stream",
+                    message.clone(),
+                    serde_json::json!({ "encoding": unsupported }),
+                );
+                let elapsed = start_time.elapsed().as_millis() as i64;
+                record_request_stats(
+                    state,
+                    &identity,
+                    provider_name,
+                    model_id,
+                    Some(StatusCode::BAD_GATEWAY.as_u16()),
+                    elapsed,
+                    elapsed,
+                    TokenUsage::default(),
+                    client_method,
+                    client_path,
+                    source_model,
+                    target_model,
+                    Some(log_info),
+                    request_log_id,
+                )
+                .await;
+                if let Some(guard) = &cancel_guard {
+                    guard.disarm();
+                }
+                return Ok(json_error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "compressed_stream",
+                    &message,
+                ));
+            }
         }
-        return Ok(json_error_response(
-            StatusCode::BAD_GATEWAY,
-            "translate_failed",
-            &message,
-        ));
-    }
-    // 转换后到客户端的一定是 SSE，后续判定全部按客户端协议走。
-    let response_encoded = upstream_encoded && !translating;
+    } else {
+        let mapped: std::pin::Pin<
+            Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>,
+        > = Box::pin(
+            response
+                .bytes_stream()
+                .map(|item| item.map_err(std::io::Error::other)),
+        );
+        (mapped, false)
+    };
+    let response_encoded = upstream_encoded && !decompressed_in_gateway;
     let content_type = if translating {
         Some("text/event-stream")
     } else {
@@ -2020,17 +2134,17 @@ async fn handle_streaming_request(
     let stream_really_completed = Arc::new(Mutex::new(false));
     let stream_really_completed_for_check = stream_really_completed.clone();
     let mut byte_stream: std::pin::Pin<
-        Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>,
+        Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>,
     > = match translator {
         Some(translator) => Box::pin(translated_stream(
-            response.bytes_stream(),
+            decoded_upstream,
             upstream_protocol,
             translator,
             collected_chunks.clone(),
             body_truncated_flag.clone(),
             stream_really_completed.clone(),
         )),
-        None => Box::pin(response.bytes_stream()),
+        None => decoded_upstream,
     };
     let prefetched = if status.is_success() {
         match read_stream_prefix(
@@ -2102,13 +2216,13 @@ async fn handle_streaming_request(
         Response::builder().status(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::OK));
 
     // 转换后上游的 content-type / content-length 已经不成立，只给必要的头，另外把
-    // 限流与追踪类的头挑出来带上。
+    // 限流与追踪类的头挑出来带上；网关已实时解压时必须去掉 content-encoding。
     builder = if translating {
         copy_metadata_headers(builder, &resp_headers)
             .header("content-type", "text/event-stream")
             .header("cache-control", "no-cache")
     } else {
-        copy_response_headers(builder, &resp_headers)
+        copy_response_headers_filtered(builder, &resp_headers, decompressed_in_gateway)
     };
 
     // Create streaming body
@@ -2131,6 +2245,7 @@ async fn handle_streaming_request(
     // 创建channel用于通知stream结束
     let (stream_end_tx, mut stream_end_rx) = mpsc::channel::<()>(1);
 
+    let stream_unmask_resolver = unmask_resolver.clone();
     let stream = async_stream::stream! {
         let idle_timeout = timeouts.idle_timeout;
         let mut chunk_count = 0usize;
@@ -2140,6 +2255,14 @@ async fn handle_streaming_request(
         let mut pending_sse = Vec::new();
         let mut upstream_error_event = false;
         let mut prefetched_chunks = prefetched_chunks.into_iter();
+        let mut sse_unmasker = stream_unmask_resolver
+            .as_ref()
+            .filter(|_| !response_encoded && stream_kind == StreamResponseKind::Sse)
+            .map(|resolver| redaction::SseUnmasker::new(protocol, resolver.clone()));
+        let mut json_chunks_for_unmask: Option<Vec<u8>> = (stream_kind == StreamResponseKind::Json
+            && !response_encoded
+            && stream_unmask_resolver.is_some())
+            .then(Vec::new);
 
         loop {
             let next = if let Some(chunk) = prefetched_chunks.next() {
@@ -2176,6 +2299,26 @@ async fn handle_streaming_request(
                     let chunk_size = chunk.len();
                     total_bytes += chunk_size;
 
+                    if let Some(ref mut json_buf) = json_chunks_for_unmask {
+                        json_buf.extend_from_slice(&chunk);
+                        if !translating {
+                            if collected_bytes < MAX_BODY_LOG {
+                                let mut chunks = collected_chunks_for_stream.lock().await;
+                                let to_collect = chunk.len().min(MAX_BODY_LOG - collected_bytes);
+                                if to_collect > 0 {
+                                    chunks.push(chunk.slice(..to_collect));
+                                    collected_bytes += to_collect;
+                                }
+                                if to_collect < chunk.len() {
+                                    *body_truncated_flag_for_stream.lock().await = true;
+                                }
+                            } else {
+                                *body_truncated_flag_for_stream.lock().await = true;
+                            }
+                        }
+                        continue;
+                    }
+
                     if !response_encoded && stream_kind == StreamResponseKind::Sse {
                         let mut usage = stream_usage_for_stream.lock().await;
                         if parse_streaming_usage_chunk(
@@ -2191,7 +2334,7 @@ async fn handle_streaming_request(
                     let (output_chunk, error_message) =
                         if !response_encoded && stream_kind == StreamResponseKind::Sse {
                             pending_sse.extend_from_slice(&chunk);
-                            drain_sse_events(&mut pending_sse, protocol)
+                            drain_sse_events(&mut pending_sse, protocol, sse_unmasker.as_mut())
                         } else {
                             (chunk.clone(), None)
                         };
@@ -2276,6 +2419,21 @@ async fn handle_streaming_request(
             }
         }
 
+        if let Some(mut raw_json) = json_chunks_for_unmask.take() {
+            if let Some(ref resolver) = stream_unmask_resolver {
+                if let Ok(mut parsed) = serde_json::from_slice::<Value>(&raw_json) {
+                    if redaction::unmask_response_json(protocol, &mut parsed, resolver) {
+                        if let Ok(serialized) = serde_json::to_vec(&parsed) {
+                            raw_json = serialized;
+                        }
+                    }
+                }
+            }
+            if !raw_json.is_empty() {
+                yield Ok::<Bytes, std::io::Error>(Bytes::from(raw_json));
+            }
+        }
+
         if stream_kind == StreamResponseKind::Sse
             && !response_encoded
             && !pending_sse.is_empty()
@@ -2290,7 +2448,12 @@ async fn handle_streaming_request(
                 ));
                 stream_error_event_with_message(protocol, &message)
             } else {
-                Bytes::from(std::mem::take(&mut pending_sse))
+                let raw = std::mem::take(&mut pending_sse);
+                if let Some(ref mut unmasker) = sse_unmasker {
+                    Bytes::from(unmasker.process_event(&raw))
+                } else {
+                    Bytes::from(raw)
+                }
             };
             if !translating {
                 if collected_bytes < MAX_BODY_LOG {
@@ -2306,7 +2469,28 @@ async fn handle_streaming_request(
                     *body_truncated_flag_for_stream.lock().await = true;
                 }
             }
-            yield Ok::<Bytes, std::io::Error>(pending);
+            if !pending.is_empty() {
+                yield Ok::<Bytes, std::io::Error>(pending);
+            }
+        }
+
+        if let Some(mut unmasker) = sse_unmasker.take() {
+            let tail = unmasker.finish();
+            if !tail.is_empty() {
+                let tail_bytes = Bytes::from(tail);
+                if !translating && collected_bytes < MAX_BODY_LOG {
+                    let mut chunks = collected_chunks_for_stream.lock().await;
+                    let to_collect = tail_bytes.len().min(MAX_BODY_LOG - collected_bytes);
+                    if to_collect > 0 {
+                        chunks.push(tail_bytes.slice(..to_collect));
+                        collected_bytes += to_collect;
+                    }
+                    if to_collect < tail_bytes.len() {
+                        *body_truncated_flag_for_stream.lock().await = true;
+                    }
+                }
+                yield Ok::<Bytes, std::io::Error>(tail_bytes);
+            }
         }
 
         if !response_encoded && stream_kind == StreamResponseKind::Sse && !sse_buffer.is_empty() {
@@ -2400,7 +2584,8 @@ async fn handle_streaming_request(
         let content_encoding = log_resp_headers
             .get("content-encoding")
             .and_then(|v| v.to_str().ok());
-        let response_encoded = has_body_encoding(content_encoding);
+        // 网关已实时解压时 collected_chunks 里已是明文，禁止二次解压。
+        let response_encoded = !decompressed_in_gateway && has_body_encoding(content_encoding);
         let mut stream_completed = stream_completed_for_log.load(Ordering::Relaxed);
         let (usage, body_str) = if response_encoded {
             match try_decompress(&full_body, content_encoding) {
@@ -2559,6 +2744,7 @@ async fn handle_non_streaming_request(
     identity: RequestIdentity,
     upstream_protocol: Protocol,
     tool_shapes: &translate::ToolShapes,
+    unmask_resolver: Option<Arc<redaction::UnmaskResolver>>,
     model_id: Option<&str>,
     client_method: &str,
     client_path: &str,
@@ -2913,17 +3099,31 @@ async fn handle_non_streaming_request(
     let mut builder =
         Response::builder().status(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::OK));
 
+    let mut strip_content_encoding = false;
+    let body = if let Some(ref resolver) = unmask_resolver {
+        let mut plaintext = converted_body.unwrap_or_else(|| decompressed_body.clone());
+        if let Ok(mut parsed) = serde_json::from_slice::<Value>(&plaintext) {
+            if redaction::unmask_response_json(protocol, &mut parsed, resolver) {
+                if let Ok(serialized) = serde_json::to_vec(&parsed) {
+                    plaintext = serialized;
+                }
+            }
+        }
+        strip_content_encoding = has_body_encoding(content_encoding);
+        Body::from(plaintext)
+    } else {
+        match converted_body {
+            Some(body) => Body::from(body),
+            None => Body::from(body_bytes),
+        }
+    };
+
     builder = if translating {
         // 转换后上游的 content-type / content-length 已经不成立，限流与追踪类的头
         // 照旧带给客户端。
         copy_metadata_headers(builder, &resp_headers).header("content-type", "application/json")
     } else {
-        copy_response_headers(builder, &resp_headers)
-    };
-
-    let body = match converted_body {
-        Some(body) => Body::from(body),
-        None => Body::from(body_bytes),
+        copy_response_headers_filtered(builder, &resp_headers, strip_content_encoding)
     };
 
     Ok(builder.body(body).unwrap())

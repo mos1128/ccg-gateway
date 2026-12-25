@@ -32,6 +32,10 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
             Lang::Zh => "Profile 不存在",
             Lang::En => "Profile not found",
         },
+        "err.provider_cmd.redaction_mode_invalid" => match lang {
+            Lang::Zh => "无效的脱敏策略: {}（仅支持 inherit / force_on / force_off）",
+            Lang::En => "Invalid redaction mode: {} (must be inherit / force_on / force_off)",
+        },
         "err.credential.not_found" => match lang {
             Lang::Zh => "凭证不存在",
             Lang::En => "Credential not found",

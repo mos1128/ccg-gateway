@@ -654,6 +654,7 @@ interface ProviderDraft {
   custom_useragent: string
   price_multiplier: number
   translate_max_tokens: number
+  redaction_mode: 'inherit' | 'force_on' | 'force_off'
   model_maps: FormModelMap[]
   model_blacklist: FormModelBlacklist[]
   blacklist_tiers: FormBlacklistTier[]
@@ -670,6 +671,7 @@ function defaultBlacklistTiers(): FormBlacklistTier[] {
 const form = ref({
   protocol: '' as Protocol | '', name: '', base_url: '', api_key: '',
   custom_useragent: '', price_multiplier: 1, translate_max_tokens: 32000,
+  redaction_mode: 'inherit' as 'inherit' | 'force_on' | 'force_off',
   model_maps: [] as FormModelMap[], model_blacklist: [] as FormModelBlacklist[],
   blacklist_tiers: defaultBlacklistTiers()
 })
@@ -757,6 +759,7 @@ function resetForm() {
   form.value = {
     protocol: defaultProtocol(), name: '', base_url: '', api_key: '',
     custom_useragent: '', price_multiplier: 1, translate_max_tokens: 32000,
+    redaction_mode: 'inherit',
     model_maps: [], model_blacklist: [], blacklist_tiers: defaultBlacklistTiers()
   }
   pendingManualModels.value = []
@@ -785,6 +788,7 @@ function createProviderDraft(provider: Provider): ProviderDraft {
     custom_useragent: provider.custom_useragent || '',
     price_multiplier: normalizeMultiplier(provider.price_multiplier),
     translate_max_tokens: normalizeTranslateMaxTokens(provider.translate_max_tokens),
+    redaction_mode: provider.redaction_mode || 'inherit',
     model_maps: provider.model_maps.map(({ source_model, target_model, enabled }) => ({ source_model, target_model, enabled })),
     model_blacklist: provider.model_blacklist.map(({ model_pattern }) => ({ model_pattern })),
     blacklist_tiers: providerDraftTiers(provider)
@@ -1235,6 +1239,7 @@ function handleEdit(provider: Provider) {
     custom_useragent: provider.custom_useragent || '',
     price_multiplier: normalizeMultiplier(provider.price_multiplier),
     translate_max_tokens: normalizeTranslateMaxTokens(provider.translate_max_tokens),
+    redaction_mode: provider.redaction_mode || 'inherit',
     model_maps: provider.model_maps.map((m) => ({ ...m })), model_blacklist: provider.model_blacklist.map((b) => ({ ...b })),
     blacklist_tiers: providerDraftTiers(provider)
   }
@@ -1258,6 +1263,7 @@ async function handleSave() {
     custom_useragent: form.value.custom_useragent,
     price_multiplier: normalizeMultiplier(form.value.price_multiplier),
     translate_max_tokens: normalizeTranslateMaxTokens(form.value.translate_max_tokens),
+    redaction_mode: form.value.redaction_mode,
     model_maps: form.value.model_maps.filter((m) => m.source_model && m.target_model),
     model_blacklist: form.value.model_blacklist.filter((b) => b.model_pattern),
     blacklist_tiers: form.value.blacklist_tiers.filter((t) => t.failure_count >= 1 && t.blacklist_minutes >= 1),

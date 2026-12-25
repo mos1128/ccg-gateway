@@ -63,20 +63,79 @@ export default {
   basic: {
     title: 'Basic Settings',
     launchOnStartup: 'Launch on Startup',
-    launchOnStartupDesc: 'Start CCG Gateway automatically after signing in',
     silentStartup: 'Silent Startup',
-    silentStartupDesc: 'Start without showing the main window, running in the tray only',
-    minimizeToTray: 'Minimize to Tray on Close',
-    minimizeToTrayDesc: 'Hide the window when the close button is clicked, keeping the app running in the background'
+    minimizeToTray: 'Minimize to Tray on Close'
   },
   gateway: {
     title: 'Gateway Settings',
-    desc: 'Listen address, port, data directory and log level',
     open: 'Open'
   },
   update: {
     accelEnabled: 'Use GitHub acceleration',
     resetDefault: 'Reset to default'
+  },
+  redaction: {
+    title: 'Privacy Redaction',
+    manageTitle: 'Privacy Redaction Rules',
+    enabledRules: '{count} rule enabled | {count} rules enabled',
+    noEnabledRules: 'No rules enabled',
+    manage: 'Manage Rules',
+    tabs: {
+      builtin: 'Built-in Rules',
+      custom: 'Custom Rules',
+      test: 'Live Test'
+    },
+    categories: {
+      ai_cloud: 'Cloud & AI Keys',
+      credentials: 'Generic Credentials',
+      database: 'Database URIs',
+      config_secrets: 'Config Assignments',
+      pii: 'PII & Private Network'
+    },
+    builtinNames: {
+      builtin_anthropic_key: 'Anthropic API Key',
+      builtin_openai_key: 'OpenAI API Key',
+      builtin_github_token: 'GitHub Token',
+      builtin_aws_access_key: 'AWS Access Key',
+      builtin_google_api_key: 'Google API Key',
+      builtin_aliyun_key: 'Aliyun AccessKey',
+      builtin_private_key_pem: 'PEM Private Key',
+      builtin_jwt_token: 'JWT Token',
+      builtin_bearer_token: 'Authorization Bearer',
+      builtin_db_uri_password: 'Database URI Password',
+      builtin_kv_secret: 'Config Secret Assignment',
+      builtin_private_ipv4: 'Private IPv4 (Format-preserving)',
+      builtin_email: 'Email Address (Format-preserving)',
+      builtin_cn_phone: 'CN Mobile Phone',
+      builtin_cn_id_card: 'CN ID Card'
+    },
+    custom: {
+      fileName: 'custom-rules.txt',
+      activeCount: '{count} active',
+      placeholder: '# 1. One literal per line (auto-masked with a deterministic placeholder)\norders_prod\nmy-super-secret\n\n# 2. Custom alias (recommended for internal domains or DB names)\ncompany.com => corp.example.com',
+      helpTitle: 'Supported line formats (# for comments)',
+      helpExactTitle: 'Plain literal (auto deterministic placeholder)',
+      helpAliasTitle: 'Custom alias (preserves structure/semantics)',
+      helpRegexTitle: 'Advanced: regular expression',
+      save: 'Save',
+      saved: 'Custom rules saved'
+    },
+    test: {
+      inputPlaceholder: 'Paste text containing keys, DB URIs, or custom words',
+      fillSample: 'Load Sample',
+      run: 'Run Test',
+      maskedLabel: 'Masked (Sent Upstream)',
+      restoredLabel: 'Restored (Returned Locally)',
+      matchesLabel: 'Matches ({count})',
+      noMatch: 'No enabled rules matched',
+      sampleText: 'Timeout connecting to postgres://admin:MySuperSecret99@10.0.1.5:5432/orders_prod\nANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345\nAuthorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789'
+    },
+    msg: {
+      enabled: 'Global redaction enabled; active sessions will rebuild prompt cache once',
+      disabled: 'Global redaction disabled; active sessions will rebuild prompt cache once',
+      loadFailed: 'Failed to load redaction config',
+      testFailed: 'Test failed'
+    }
   },
   msg: {
     presetInvalid: 'Invalid configuration format. Fix it before saving.',

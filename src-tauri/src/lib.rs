@@ -299,6 +299,15 @@ pub fn run() {
                 );
                 services::pricing::start_background_sync(db.clone());
 
+                let redaction = match services::redaction::RedactionRuntime::load(&db).await {
+                    Ok(runtime) => Arc::new(runtime),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "Failed to load redaction runtime, starting with empty rules");
+                        Arc::new(services::redaction::RedactionRuntime::default())
+                    }
+                };
+                app.manage(redaction.clone());
+
                 let addr = config.bind_addr();
 
                 tokio::spawn(async move {
@@ -315,6 +324,7 @@ pub fn run() {
                         stats_db,
                         app_handle,
                         http_client,
+                        redaction,
                     };
 
                     let router = api::create_router(state);
@@ -515,6 +525,11 @@ pub fn run() {
             commands::settings_commands::update_cli_settings,
             commands::settings_commands::get_ui_locale,
             commands::settings_commands::set_ui_language,
+            commands::redaction_commands::get_redaction_config,
+            commands::redaction_commands::set_redaction_enabled,
+            commands::redaction_commands::update_redaction_rule,
+            commands::redaction_commands::save_custom_redaction_rules,
+            commands::redaction_commands::test_redaction,
             commands::log_commands::get_request_logs,
             commands::log_commands::get_request_log_detail,
             commands::log_commands::clear_request_logs,

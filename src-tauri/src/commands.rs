@@ -33,6 +33,7 @@ pub mod model_sync_commands;
 pub mod pricing_commands;
 pub mod prompt_commands;
 pub mod provider_commands;
+pub mod redaction_commands;
 pub mod scheduled_task_commands;
 pub mod session_commands;
 pub mod settings_commands;

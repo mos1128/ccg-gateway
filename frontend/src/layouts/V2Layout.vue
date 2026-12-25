@@ -1381,8 +1381,10 @@ html.dark .v2-seg-slider {
 .v2-row-act svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Element Plus 开关适配 Ink */
-.v2-shell .el-switch.is-checked .el-switch__core { background-color: var(--v2-accent); border-color: var(--v2-accent); }
-.v2-shell .el-switch.is-checked .el-switch__core .el-switch__action { background-color: var(--v2-on-accent); }
+.v2-shell .el-switch.is-checked .el-switch__core,
+.v2-scope .el-switch.is-checked .el-switch__core { background-color: var(--v2-accent); border-color: var(--v2-accent); }
+.v2-shell .el-switch.is-checked .el-switch__core .el-switch__action,
+.v2-scope .el-switch.is-checked .el-switch__core .el-switch__action { background-color: var(--v2-on-accent); }
 
 /* Element Plus Pagination Override */
 .v2-shell .el-pagination {

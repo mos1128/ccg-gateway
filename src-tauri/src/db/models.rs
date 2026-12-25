@@ -382,6 +382,8 @@ pub struct Provider {
     pub price_multiplier: f64,
     /// 转成 Anthropic 协议时源请求没给 max_tokens 的兜底值，按上游模型的上限设。
     pub translate_max_tokens: i64,
+    /// 脱敏策略：inherit（跟随全局）/ force_on / force_off。
+    pub redaction_mode: String,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -494,6 +496,7 @@ pub struct ProviderCreate {
     pub custom_useragent: Option<String>,
     pub price_multiplier: Option<f64>,
     pub translate_max_tokens: Option<i64>,
+    pub redaction_mode: Option<String>,
     pub model_maps: Option<Vec<ModelMapInput>>,
     pub model_blacklist: Option<Vec<ModelBlacklistInput>>,
     pub blacklist_tiers: Option<Vec<BlacklistTierInput>>,
@@ -510,6 +513,7 @@ pub struct ProviderUpdate {
     pub custom_useragent: Option<String>,
     pub price_multiplier: Option<f64>,
     pub translate_max_tokens: Option<i64>,
+    pub redaction_mode: Option<String>,
     pub model_maps: Option<Vec<ModelMapInput>>,
     pub model_blacklist: Option<Vec<ModelBlacklistInput>>,
     pub blacklist_tiers: Option<Vec<BlacklistTierInput>>,
@@ -554,6 +558,7 @@ pub struct ProviderResponse {
     pub custom_useragent: Option<String>,
     pub price_multiplier: f64,
     pub translate_max_tokens: i64,
+    pub redaction_mode: String,
     pub is_blacklisted: bool,
     pub model_maps: Vec<ModelMapResponse>,
     pub model_blacklist: Vec<ModelBlacklistResponse>,
@@ -580,6 +585,7 @@ impl From<Provider> for ProviderResponse {
             custom_useragent: p.custom_useragent,
             price_multiplier: p.price_multiplier,
             translate_max_tokens: p.translate_max_tokens,
+            redaction_mode: p.redaction_mode,
             is_blacklisted,
             model_maps: vec![],
             model_blacklist: vec![],
@@ -1439,4 +1445,86 @@ pub struct SystemStatus {
     pub log_level_env_override: bool,
     pub uptime: i64,
     pub version: String,
+}
+
+// ==================== Redaction 相关实体 ====================
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct RedactionRule {
+    pub id: i64,
+    pub rule_key: Option<String>,
+    pub name: String,
+    pub category: String,
+    pub kind: String,
+    pub pattern: String,
+    pub replacement: String,
+    pub filter_mode: String,
+    pub enabled: i64,
+    pub is_builtin: i64,
+    pub sort_order: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RedactionRuleResponse {
+    pub id: i64,
+    pub rule_key: Option<String>,
+    pub name: String,
+    pub category: String,
+    pub kind: String,
+    pub pattern: String,
+    pub replacement: String,
+    pub filter_mode: String,
+    pub enabled: bool,
+    pub is_builtin: bool,
+    pub sort_order: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl From<RedactionRule> for RedactionRuleResponse {
+    fn from(r: RedactionRule) -> Self {
+        Self {
+            id: r.id,
+            rule_key: r.rule_key,
+            name: r.name,
+            category: r.category,
+            kind: r.kind,
+            pattern: r.pattern,
+            replacement: r.replacement,
+            filter_mode: r.filter_mode,
+            enabled: r.enabled != 0,
+            is_builtin: r.is_builtin != 0,
+            sort_order: r.sort_order,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RedactionConfigResponse {
+    pub enabled: bool,
+    pub custom_rules_text: String,
+    pub rules: Vec<RedactionRuleResponse>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RedactionRuleUpdate {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RedactionMatchItem {
+    pub rule_name: String,
+    pub placeholder: String,
+    pub original: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RedactionTestResult {
+    pub masked_text: String,
+    pub restored_text: String,
+    pub matches: Vec<RedactionMatchItem>,
 }
