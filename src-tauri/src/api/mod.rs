@@ -5,7 +5,6 @@ use reqwest::Client as HttpClient;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use tauri::AppHandle;
-use tower_http::cors::{Any, CorsLayer};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -18,18 +17,11 @@ pub struct AppState {
 }
 
 pub fn create_router(state: AppState) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
-
-    // Desktop-only mode: No /api routes needed
-    // Frontend uses Tauri IPC instead of HTTP
-    // Only CLI proxy is required
+    // 桌面端前端走 Tauri IPC，CLI 代理客户端不走浏览器 CORS；省略 CORS 层可防止
+    // 任意网页向本地网关发起跨域请求。
     Router::new()
         .route("/health", get(|| async { "ok" }))
         // Catch-all proxy route for CLI tools (Claude Code, Codex, Gemini)
         .fallback(handlers::proxy_handler_catchall)
-        .layer(cors)
         .with_state(Arc::new(state))
 }

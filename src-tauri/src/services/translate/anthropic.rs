@@ -187,10 +187,26 @@ fn parse_usage(value: Option<&Value>) -> Usage {
         return Usage::default();
     };
     let field = |key: &str| value.get(key).and_then(Value::as_i64).unwrap_or(0);
+    let mut cache_write = field("cache_creation_input_tokens");
+    if cache_write == 0 {
+        if let Some(creation) = value.get("cache_creation") {
+            let m5 = creation
+                .get("ephemeral_5m_input_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0);
+            let h1 = creation
+                .get("ephemeral_1h_input_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0);
+            cache_write = m5 + h1;
+        }
+    }
     Usage {
         input: field("input_tokens"),
         cache_read: field("cache_read_input_tokens"),
-        cache_write: field("cache_creation_input_tokens"),
+        cache_write,
         output: field("output_tokens"),
         // 思考消耗。和 OpenAI 的 reasoning_tokens 是同一件事：都已经算在 output_tokens
         // 里，只是明细。不读的话思考量转到 OpenAI 侧客户端就永远是 0。

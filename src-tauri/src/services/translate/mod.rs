@@ -183,12 +183,50 @@ pub fn convert_response(
 /// 事后整流要把全部思考块剥掉重试；平时也得剥掉网关自己写进去的 Opaque 信封——那是
 /// 上一轮走过转换留下的，原样发给原生上游一律验不过。返回是否真的改动过。
 pub fn strip_thinking(protocol: Protocol, body: &mut Value, drop_all: bool) -> bool {
-    match Format::from_protocol(protocol) {
-        Some(Format::Anthropic) => anthropic::strip_thinking(body, drop_all),
-        Some(Format::Chat) => openai_chat::strip_thinking(body, drop_all),
-        Some(Format::Responses) => openai_responses::strip_thinking(body, drop_all),
-        None => false,
+    match protocol {
+        Protocol::AnthropicMessages => anthropic::strip_thinking(body, drop_all),
+        Protocol::OpenaiChat => openai_chat::strip_thinking(body, drop_all),
+        Protocol::OpenaiResponses => openai_responses::strip_thinking(body, drop_all),
+        Protocol::GeminiGenerateContent => strip_gemini_thinking(body, drop_all),
     }
+}
+
+/// 事后整流时清掉原生 Gemini 历史里的思考 part 与 thoughtSignature/thought_signature 字段。
+/// Gemini 不参与转换，平时不会出现网关信封，因此 `drop_all == false` 时直接返回。
+fn strip_gemini_thinking(body: &mut Value, drop_all: bool) -> bool {
+    if !drop_all {
+        return false;
+    }
+    let Some(contents) = body.get_mut("contents").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let mut changed = false;
+    let mut kept_contents = Vec::with_capacity(contents.len());
+    for mut content in contents.drain(..) {
+        let mut drop_content = false;
+        if let Some(parts) = content.get_mut("parts").and_then(Value::as_array_mut) {
+            let before = parts.len();
+            parts.retain(|part| part.get("thought").and_then(Value::as_bool) != Some(true));
+            if parts.len() != before {
+                changed = true;
+            }
+            for part in parts.iter_mut() {
+                if let Some(obj) = part.as_object_mut() {
+                    changed |= obj.remove("thoughtSignature").is_some();
+                    changed |= obj.remove("thought_signature").is_some();
+                }
+            }
+            if parts.is_empty() {
+                drop_content = true;
+                changed = true;
+            }
+        }
+        if !drop_content {
+            kept_contents.push(content);
+        }
+    }
+    *contents = kept_contents;
+    changed
 }
 
 enum Decoder {
@@ -987,6 +1025,60 @@ mod tests {
             !out.contains("message_start"),
             "首帧 failed 不得前置输出 message_start: {}",
             out
+        );
+    }
+
+    #[test]
+    fn strip_gemini_thinking_drops_thought_parts_and_signatures_safely() {
+        let sample = json!({
+            "contents": [
+                {
+                    "role": "model",
+                    "parts": [{"thought": true, "text": "only thinking", "thoughtSignature": "sig0"}]
+                },
+                {
+                    "role": "model",
+                    "parts": [
+                        {"thought": true, "text": "step 1"},
+                        {"text": "answer", "thought_signature": "sig1"},
+                        {"functionCall": {"name": "read_file", "args": {"path": "a.rs"}}, "thoughtSignature": "sig2"}
+                    ]
+                },
+                {
+                    "role": "user",
+                    "parts": [{"functionResponse": {"name": "read_file", "response": {"ok": true}}}]
+                }
+            ]
+        });
+
+        // drop_all == false 不做任何修改
+        let mut untouched = sample.clone();
+        assert!(!strip_thinking(
+            Protocol::GeminiGenerateContent,
+            &mut untouched,
+            false
+        ));
+        assert_eq!(untouched, sample);
+
+        // drop_all == true 移除 thought 块与签名字段，保留 functionCall/text，并丢弃变空的 content
+        let mut stripped = sample;
+        assert!(strip_thinking(
+            Protocol::GeminiGenerateContent,
+            &mut stripped,
+            true
+        ));
+        let contents = stripped["contents"].as_array().unwrap();
+        assert_eq!(contents.len(), 2);
+        let model_parts = contents[0]["parts"].as_array().unwrap();
+        assert_eq!(model_parts.len(), 2);
+        assert_eq!(model_parts[0], json!({"text": "answer"}));
+        assert_eq!(
+            model_parts[1],
+            json!({"functionCall": {"name": "read_file", "args": {"path": "a.rs"}}})
+        );
+        assert_eq!(
+            contents[1]["parts"][0]["functionResponse"]["name"],
+            json!("read_file")
         );
     }
 }

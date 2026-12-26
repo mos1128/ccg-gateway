@@ -150,6 +150,7 @@ pub async fn add_manual_model(
     .map_err(|error| error.to_string())?;
 
     refresh_model_count(db, provider_id).await?;
+    crate::services::provider::clear_provider_model_cooldown(provider_id, model_name);
     list_provider_models(db, provider_id).await
 }
 
@@ -307,6 +308,7 @@ async fn sync_provider_with_client(
         return Err(crate::tr!("err.model_sync.stale_snapshot"));
     }
     tx.commit().await.map_err(|error| error.to_string())?;
+    crate::services::provider::clear_runtime_cooldowns(provider.id);
 
     tracing::info!(
         provider_id = provider.id,

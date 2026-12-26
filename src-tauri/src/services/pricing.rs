@@ -1,8 +1,10 @@
-use crate::db::models::PriceSyncState;
+use crate::db::models::{ModelPriceOverride, ModelPriceOverrideInput, PriceSyncState};
+use crate::services::proxy::wildcard_match;
 use crate::time::now_timestamp;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -87,9 +89,11 @@ pub struct PriceTier {
     pub output_price_per_m: f64,
     pub cache_read_price_per_m: f64,
     pub cache_creation_price_per_m: f64,
+    #[serde(default)]
+    pub cache_creation_1h_price_per_m: Option<f64>,
 }
 
-/// 目录查价结果：选中的价格加上它的来源渠道（models.dev 的厂商 id），
+/// 目录查价结果：选中的价格加上它的来源渠道（models.dev 的厂商 id 或 `custom`），
 /// 来源会随单价一起固化进日志，供费用明细展示"按哪家厂商的价目计费"。
 #[derive(Debug, Clone)]
 pub struct ResolvedPrice {
@@ -103,6 +107,7 @@ pub struct CatalogPrice {
     pub output_price_per_m: f64,
     pub cache_read_price_per_m: f64,
     pub cache_creation_price_per_m: f64,
+    pub cache_creation_1h_price_per_m: Option<f64>,
     /// 阈值降序，取第一个命中的档位。
     pub tiers: Vec<PriceTier>,
 }
@@ -179,6 +184,7 @@ impl PriceRow {
             output_price_per_m: self.output_price_per_m,
             cache_read_price_per_m: self.cache_read_price_per_m,
             cache_creation_price_per_m: self.cache_creation_price_per_m,
+            cache_creation_1h_price_per_m: None,
             tiers,
         }
     }
@@ -305,7 +311,152 @@ pub async fn get_status(db: &SqlitePool) -> Result<PriceSyncState, String> {
         .map_err(|error| error.to_string())
 }
 
+pub async fn list_overrides(db: &SqlitePool) -> Result<Vec<ModelPriceOverride>, String> {
+    sqlx::query_as::<_, ModelPriceOverride>(
+        "SELECT * FROM model_price_overrides ORDER BY id ASC",
+    )
+    .fetch_all(db)
+    .await
+    .map_err(|error| error.to_string())
+}
+
+fn validate_non_negative_price(value: Option<f64>) -> Result<f64, String> {
+    let Some(value) = value else {
+        return Ok(0.0);
+    };
+    if !value.is_finite() || value < 0.0 {
+        return Err(crate::tr!("err.pricing.override_price_invalid"));
+    }
+    Ok(value)
+}
+
+fn validate_optional_1h_price(value: Option<f64>) -> Result<Option<f64>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if !value.is_finite() || value < 0.0 {
+        return Err(crate::tr!("err.pricing.override_price_invalid"));
+    }
+    Ok((value > 0.0).then_some(value))
+}
+
+pub async fn save_override(
+    db: &SqlitePool,
+    input: ModelPriceOverrideInput,
+) -> Result<ModelPriceOverride, String> {
+    let pattern = input.model_pattern.trim().to_ascii_lowercase();
+    if pattern.is_empty() {
+        return Err(crate::tr!("err.pricing.override_pattern_required"));
+    }
+    let alias_model = input
+        .alias_model
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let input_price = validate_non_negative_price(input.input_price_per_m)?;
+    let output_price = validate_non_negative_price(input.output_price_per_m)?;
+    let cache_read_price = validate_non_negative_price(input.cache_read_price_per_m)?;
+    let cache_creation_price = validate_non_negative_price(input.cache_creation_price_per_m)?;
+    let cache_creation_1h_price =
+        validate_optional_1h_price(input.cache_creation_1h_price_per_m)?;
+    let now = now_timestamp();
+
+    let saved_id = if let Some(id) = input.id {
+        let updated = sqlx::query(
+            r#"
+            UPDATE model_price_overrides
+            SET model_pattern = ?, alias_model = ?, input_price_per_m = ?,
+                output_price_per_m = ?, cache_read_price_per_m = ?,
+                cache_creation_price_per_m = ?, cache_creation_1h_price_per_m = ?,
+                updated_at = ?
+            WHERE id = ?
+            "#,
+        )
+        .bind(&pattern)
+        .bind(&alias_model)
+        .bind(input_price)
+        .bind(output_price)
+        .bind(cache_read_price)
+        .bind(cache_creation_price)
+        .bind(cache_creation_1h_price)
+        .bind(now)
+        .bind(id)
+        .execute(db)
+        .await
+        .map_err(|error| {
+            let msg = error.to_string();
+            if msg.contains("UNIQUE") {
+                crate::tr!("err.pricing.override_pattern_exists")
+            } else {
+                msg
+            }
+        })?;
+        if updated.rows_affected() == 0 {
+            return Err(crate::tr!("err.pricing.override_not_found"));
+        }
+        id
+    } else {
+        sqlx::query(
+            r#"
+            INSERT INTO model_price_overrides
+                (model_pattern, alias_model, input_price_per_m, output_price_per_m,
+                 cache_read_price_per_m, cache_creation_price_per_m,
+                 cache_creation_1h_price_per_m, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(model_pattern) DO UPDATE SET
+                alias_model = excluded.alias_model,
+                input_price_per_m = excluded.input_price_per_m,
+                output_price_per_m = excluded.output_price_per_m,
+                cache_read_price_per_m = excluded.cache_read_price_per_m,
+                cache_creation_price_per_m = excluded.cache_creation_price_per_m,
+                cache_creation_1h_price_per_m = excluded.cache_creation_1h_price_per_m,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(&pattern)
+        .bind(&alias_model)
+        .bind(input_price)
+        .bind(output_price)
+        .bind(cache_read_price)
+        .bind(cache_creation_price)
+        .bind(cache_creation_1h_price)
+        .bind(now)
+        .execute(db)
+        .await
+        .map_err(|error| error.to_string())?;
+        sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM model_price_overrides WHERE model_pattern = ?",
+        )
+        .bind(&pattern)
+        .fetch_one(db)
+        .await
+        .map_err(|error| error.to_string())?
+    };
+
+    sqlx::query_as::<_, ModelPriceOverride>("SELECT * FROM model_price_overrides WHERE id = ?")
+        .bind(saved_id)
+        .fetch_one(db)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn delete_override(db: &SqlitePool, id: i64) -> Result<(), String> {
+    sqlx::query("DELETE FROM model_price_overrides WHERE id = ?")
+        .bind(id)
+        .execute(db)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 pub async fn lookup(db: &SqlitePool, model_name: &str) -> Result<Option<ResolvedPrice>, String> {
+    lookup_with_overrides(db, model_name, true).await
+}
+
+async fn lookup_with_overrides(
+    db: &SqlitePool,
+    model_name: &str,
+    allow_overrides: bool,
+) -> Result<Option<ResolvedPrice>, String> {
     let normalized_value = model_name.trim().to_ascii_lowercase();
     let normalized = normalized_value
         .strip_prefix("models/")
@@ -319,9 +470,83 @@ pub async fn lookup(db: &SqlitePool, model_name: &str) -> Result<Option<Resolved
         .next()
         .unwrap_or(&normalized)
         .to_string();
+
+    if allow_overrides {
+        let overrides = list_overrides(db).await?;
+        if let Some(matched) = find_best_override(&overrides, &normalized, &bare) {
+            if let Some(ref alias) = matched.alias_model {
+                return Box::pin(lookup_with_overrides(db, alias, false)).await;
+            }
+            return Ok(Some(ResolvedPrice {
+                price: CatalogPrice {
+                    input_price_per_m: matched.input_price_per_m,
+                    output_price_per_m: matched.output_price_per_m,
+                    cache_read_price_per_m: matched.cache_read_price_per_m,
+                    cache_creation_price_per_m: matched.cache_creation_price_per_m,
+                    cache_creation_1h_price_per_m: matched.cache_creation_1h_price_per_m,
+                    tiers: Vec::new(),
+                },
+                source_provider: Some("custom".to_string()),
+            }));
+        }
+    }
+
+    if let Some(found) = lookup_catalog_exact(db, &normalized, &bare).await? {
+        return Ok(Some(found));
+    }
+
+    for candidate in normalized_model_candidates(&normalized) {
+        let candidate_bare = candidate
+            .rsplit('/')
+            .next()
+            .unwrap_or(&candidate)
+            .to_string();
+        if let Some(found) = lookup_catalog_exact(db, &candidate, &candidate_bare).await? {
+            return Ok(Some(found));
+        }
+    }
+
+    Ok(None)
+}
+
+fn find_best_override<'a>(
+    overrides: &'a [ModelPriceOverride],
+    normalized: &str,
+    bare: &str,
+) -> Option<&'a ModelPriceOverride> {
+    // 精确匹配优先于通配符匹配；多条通配符同时命中时，非通配字符越多越具体。
+    if let Some(exact) = overrides.iter().find(|item| {
+        let pat = item.model_pattern.trim().to_ascii_lowercase();
+        !pat.contains('*') && !pat.contains('?') && (pat == normalized || pat == bare)
+    }) {
+        return Some(exact);
+    }
+
+    overrides
+        .iter()
+        .filter(|item| {
+            let pat = item.model_pattern.trim().to_ascii_lowercase();
+            (pat.contains('*') || pat.contains('?'))
+                && (wildcard_match(&pat, normalized) || wildcard_match(&pat, bare))
+        })
+        .max_by_key(|item| {
+            let specificity = item
+                .model_pattern
+                .chars()
+                .filter(|c| !matches!(c, '*' | '?'))
+                .count();
+            (specificity, std::cmp::Reverse(item.id))
+        })
+}
+
+async fn lookup_catalog_exact(
+    db: &SqlitePool,
+    normalized: &str,
+    bare: &str,
+) -> Result<Option<ResolvedPrice>, String> {
     // `_` 在 LIKE 里是"任意一个字符"，模型名里的下划线必须转义成字面量，
     // 否则 `gpt_4` 会误匹配 `gpt-4` 这类只差一个字符的 key。
-    let suffix = format!("%/{}", escape_like(&normalized));
+    let suffix = format!("%/{}", escape_like(normalized));
 
     // 请求的模型名可能带厂商前缀（`anthropic/claude-...`）也可能不带，所以裸名、
     // 全名、`%/全名` 三种形式一起查。目录只有几百行，单条 OR 查询足够快。
@@ -329,9 +554,9 @@ pub async fn lookup(db: &SqlitePool, model_name: &str) -> Result<Option<Resolved
     let rows = sqlx::query_as::<_, PriceRow>(
         "SELECT model_key, source_provider, input_price_per_m, output_price_per_m, cache_read_price_per_m, cache_creation_price_per_m, tiers FROM model_price_catalog WHERE model_key = ? OR model_name IN (?, ?) OR model_key LIKE ? ESCAPE '\\'",
     )
-    .bind(&normalized)
-    .bind(&normalized)
-    .bind(&bare)
+    .bind(normalized)
+    .bind(normalized)
+    .bind(bare)
     .bind(&suffix)
     .fetch_all(db)
     .await
@@ -349,6 +574,119 @@ pub async fn lookup(db: &SqlitePool, model_name: &str) -> Result<Option<Resolved
         price: row.into_price(),
         source_provider: Some(row.source_provider.clone()),
     }))
+}
+
+/// 生成按侵入度升序排列的模型名归一化候选（仅在精确查目录未命中时依次尝试）。
+fn normalized_model_candidates(model_name: &str) -> Vec<String> {
+    static BRACKET_RE: OnceLock<Regex> = OnceLock::new();
+    static BEDROCK_PREFIX_RE: OnceLock<Regex> = OnceLock::new();
+    static BEDROCK_VERSION_RE: OnceLock<Regex> = OnceLock::new();
+    static ISO_DATE_RE: OnceLock<Regex> = OnceLock::new();
+    static COMPACT_DATE_RE: OnceLock<Regex> = OnceLock::new();
+    static DOT_VER_RE: OnceLock<Regex> = OnceLock::new();
+    static DASH_VER_RE: OnceLock<Regex> = OnceLock::new();
+    static COLON_MODIFIER_RE: OnceLock<Regex> = OnceLock::new();
+
+    let bracket_re = BRACKET_RE.get_or_init(|| Regex::new(r"\[[^\]]+\]").unwrap());
+    let bedrock_prefix_re = BEDROCK_PREFIX_RE.get_or_init(|| {
+        Regex::new(r"^(?:us|eu|ap|global)\.(?:anthropic|amazon|meta|google|deepseek)\.").unwrap()
+    });
+    let bedrock_ver_re = BEDROCK_VERSION_RE.get_or_init(|| Regex::new(r"-v\d+(?::\d+)?$").unwrap());
+    let iso_date_re = ISO_DATE_RE.get_or_init(|| Regex::new(r"-\d{4}-\d{2}-\d{2}$").unwrap());
+    let compact_date_re = COMPACT_DATE_RE.get_or_init(|| Regex::new(r"-\d{8}$").unwrap());
+    let dot_ver_re = DOT_VER_RE.get_or_init(|| Regex::new(r"(\d)\.(\d)").unwrap());
+    let dash_ver_re = DASH_VER_RE.get_or_init(|| Regex::new(r"(\d)-(\d)").unwrap());
+    let colon_mod_re = COLON_MODIFIER_RE.get_or_init(|| Regex::new(r":[^/:]+$").unwrap());
+
+    const MODE_SUFFIXES: &[&str] = &[
+        "-non-thinking",
+        "-nothinking",
+        "-thinking",
+        "-fast",
+        "-xhigh",
+        "-high",
+        "-medium",
+        "-low",
+        "-max",
+        "-latest",
+    ];
+    const STAGE_SUFFIXES: &[&str] = &["-preview", "-exp"];
+
+    let lower = model_name.trim().to_ascii_lowercase();
+    let base = lower.strip_prefix("models/").unwrap_or(&lower).to_string();
+    let mut seen = HashSet::new();
+    seen.insert(base.clone());
+    let mut out = Vec::new();
+    let mut push_candidate = |s: String| {
+        let s = s.trim().to_string();
+        if !s.is_empty() && seen.insert(s.clone()) {
+            out.push(s);
+        }
+    };
+
+    // 1. 剥离方括号标签（如 `[1m]`）与非 Bedrock `-vN:M` 形式的冒号修饰符
+    let mut stage1 = bracket_re.replace_all(&base, "").to_string();
+    if !bedrock_ver_re.is_match(&stage1) {
+        stage1 = colon_mod_re.replace(&stage1, "").to_string();
+    }
+    push_candidate(stage1.clone());
+
+    // 2. 剥离 Bedrock 区域/厂商前缀与末尾 `-vN[:M]`
+    let stage2 = bedrock_ver_re
+        .replace(&bedrock_prefix_re.replace(&stage1, ""), "")
+        .to_string();
+    push_candidate(stage2.clone());
+
+    // 3. 迭代剥离模式/强度后缀（`-thinking` / `-high` / `-latest` 等）
+    let mut stage3 = stage2.clone();
+    loop {
+        let mut stripped = false;
+        for suffix in MODE_SUFFIXES {
+            if let Some(rest) = stage3.strip_suffix(suffix) {
+                if !rest.is_empty() {
+                    stage3 = rest.to_string();
+                    stripped = true;
+                    push_candidate(stage3.clone());
+                    break;
+                }
+            }
+        }
+        if !stripped {
+            break;
+        }
+    }
+
+    // 4. 剥离末尾日期串（`-YYYY-MM-DD` / `-YYYYMMDD`）
+    let stage4 = compact_date_re
+        .replace(&iso_date_re.replace(&stage3, ""), "")
+        .to_string();
+    push_candidate(stage4.clone());
+
+    // 5. 数字间点号与连字符互换（如 `claude-sonnet-4.5` <-> `claude-sonnet-4-5`）
+    let snapshot = vec![stage1, stage2, stage3, stage4.clone()];
+    for item in snapshot {
+        let dotted = dash_ver_re.replace_all(&item, "$1.$2").to_string();
+        let dashed = dot_ver_re.replace_all(&item, "$1-$2").to_string();
+        push_candidate(dotted);
+        push_candidate(dashed);
+    }
+
+    // 6. 最后尝试剥离 `-preview` / `-exp`
+    let mut stage6 = stage4;
+    for suffix in STAGE_SUFFIXES {
+        if let Some(rest) = stage6.strip_suffix(suffix) {
+            if !rest.is_empty() {
+                stage6 = rest.to_string();
+                push_candidate(stage6.clone());
+            }
+        }
+    }
+    let stage6_dash = dot_ver_re.replace_all(&stage6, "$1-$2").to_string();
+    let stage6_dot = dash_ver_re.replace_all(&stage6, "$1.$2").to_string();
+    push_candidate(stage6_dash);
+    push_candidate(stage6_dot);
+
+    out
 }
 
 /// 候选排序规则：① 有价的条目优先于全零条目；② 裸 model_key（原厂用自家渠道上架，
@@ -470,6 +808,7 @@ fn build_price(cost: &SourceCost) -> CatalogPrice {
                 output_price_per_m: non_negative(tier.output.or(cost.output)),
                 cache_read_price_per_m: non_negative(tier.cache_read.or(cost.cache_read)),
                 cache_creation_price_per_m: non_negative(tier.cache_write.or(cost.cache_write)),
+                cache_creation_1h_price_per_m: None,
             })
         })
         .collect();
@@ -479,6 +818,7 @@ fn build_price(cost: &SourceCost) -> CatalogPrice {
         output_price_per_m: non_negative(cost.output),
         cache_read_price_per_m: non_negative(cost.cache_read),
         cache_creation_price_per_m: non_negative(cost.cache_write),
+        cache_creation_1h_price_per_m: None,
         tiers,
     }
 }
@@ -593,5 +933,121 @@ mod tests {
         let second = row("glm-4.6", "zhipuai", 0.7);
         assert!(alias_better(&first, &second));
         assert!(!alias_better(&second, &first));
+    }
+
+    #[test]
+    fn normalized_model_candidates_handles_common_relay_variants() {
+        let c1 = normalized_model_candidates("claude-sonnet-4.5-thinking[1m]");
+        assert!(c1.contains(&"claude-sonnet-4.5-thinking".to_string()));
+        assert!(c1.contains(&"claude-sonnet-4.5".to_string()));
+        assert!(c1.contains(&"claude-sonnet-4-5".to_string()));
+
+        let c2 = normalized_model_candidates("us.anthropic.claude-opus-4-6-20260205-v1:0");
+        assert!(c2.contains(&"claude-opus-4-6-20260205".to_string()));
+        assert!(c2.contains(&"claude-opus-4-6".to_string()));
+
+        let c3 = normalized_model_candidates("claude-sonnet-4-5-20250929:thinking");
+        assert!(c3.contains(&"claude-sonnet-4-5".to_string()));
+
+        let c4 = normalized_model_candidates("gemini-2.5-pro-preview");
+        assert!(c4.contains(&"gemini-2.5-pro".to_string()));
+    }
+
+    #[tokio::test]
+    async fn lookup_respects_override_precedence_alias_and_normalization() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        for sql in crate::db::schema_definition::DatabaseSchema::current().to_create_all_sql() {
+            sqlx::query(&sql).execute(&db).await.unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO model_price_catalog (model_key, model_name, source_provider, input_price_per_m, output_price_per_m, cache_read_price_per_m, cache_creation_price_per_m, tiers, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0)",
+        )
+        .bind("claude-sonnet-4-5")
+        .bind("claude-sonnet-4-5")
+        .bind("anthropic")
+        .bind(3.0)
+        .bind(15.0)
+        .bind(0.3)
+        .bind(3.75)
+        .execute(&db)
+        .await
+        .unwrap();
+
+        // 归一化命中目录
+        let hit = lookup(&db, "claude-sonnet-4.5-thinking[1m]")
+            .await
+            .unwrap()
+            .expect("should match normalized catalog entry");
+        assert_eq!(hit.source_provider.as_deref(), Some("anthropic"));
+        assert_eq!(hit.price.input_price_per_m, 3.0);
+
+        // 通配符别名覆写（引用自身名也不应死循环）
+        save_override(
+            &db,
+            ModelPriceOverrideInput {
+                id: None,
+                model_pattern: "my-sonnet-*".to_string(),
+                alias_model: Some("claude-sonnet-4-5".to_string()),
+                input_price_per_m: None,
+                output_price_per_m: None,
+                cache_read_price_per_m: None,
+                cache_creation_price_per_m: None,
+                cache_creation_1h_price_per_m: None,
+            },
+        )
+        .await
+        .unwrap();
+        let aliased = lookup(&db, "my-sonnet-vip")
+            .await
+            .unwrap()
+            .expect("alias should resolve");
+        assert_eq!(aliased.source_provider.as_deref(), Some("anthropic"));
+        assert_eq!(aliased.price.output_price_per_m, 15.0);
+
+        // 精确覆写优先于通配符和目录
+        save_override(
+            &db,
+            ModelPriceOverrideInput {
+                id: None,
+                model_pattern: "my-sonnet-vip".to_string(),
+                alias_model: None,
+                input_price_per_m: Some(2.0),
+                output_price_per_m: Some(10.0),
+                cache_read_price_per_m: Some(0.2),
+                cache_creation_price_per_m: Some(2.5),
+                cache_creation_1h_price_per_m: Some(4.5),
+            },
+        )
+        .await
+        .unwrap();
+        let exact = lookup(&db, "my-sonnet-vip")
+            .await
+            .unwrap()
+            .expect("exact override should win");
+        assert_eq!(exact.source_provider.as_deref(), Some("custom"));
+        assert_eq!(exact.price.input_price_per_m, 2.0);
+        assert_eq!(exact.price.cache_creation_1h_price_per_m, Some(4.5));
+
+        // 别名指向自身不会递归死循环
+        save_override(
+            &db,
+            ModelPriceOverrideInput {
+                id: None,
+                model_pattern: "self-loop".to_string(),
+                alias_model: Some("self-loop".to_string()),
+                input_price_per_m: None,
+                output_price_per_m: None,
+                cache_read_price_per_m: None,
+                cache_creation_price_per_m: None,
+                cache_creation_1h_price_per_m: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(lookup(&db, "self-loop").await.unwrap().is_none());
     }
 }

@@ -59,9 +59,12 @@ export default {
     input: '输入',
     output: '输出',
     cacheRead: '缓存命中',
-    cacheCreate: '缓存创建'
+    cacheCreate: '缓存创建',
+    cacheCreate5m: '缓存 5m',
+    cacheCreate1h: '缓存 1h'
   },
   costSource: {
+    custom: '自定义',
     openai: 'OpenAI',
     anthropic: 'Anthropic',
     google: 'Google',
@@ -127,7 +130,8 @@ export default {
     protocol_conflict: 'Agent {agent_id} 的请求 {path} 同时匹配 {matched_protocols}，已选择 {selected_protocol}',
     passthrough_failed: '透传 {method} {path} 失败（服务商 {provider}）：{reason}',
     provider_blacklisted: '服务商 {provider} 因连续失败已被加入黑名单',
-    provider_blacklisted_credentials: '服务商 {provider} 因凭证/资源错误（401/403/404）已按最小档熔断',
+    provider_blacklisted_credentials: '服务商 {provider} 因凭证/账单错误（401/402/403 或余额耗尽）已按最小档熔断',
+    provider_model_cooldown: '服务商 {provider} 的模型 {model} 返回 404，已进入模型级短时冷却',
     provider_recovered: '服务商 {provider} 已恢复正常',
     provider_created: '服务商 {provider} 已创建',
     provider_updated: '服务商 {provider} 已更新',
@@ -150,6 +154,7 @@ export default {
   eventType: {
     no_provider_available: '无可用服务商',
     provider_blacklisted: '服务商黑名单',
+    provider_model_cooldown: '模型冷却',
     provider_recovered: '服务商恢复',
     provider_created: '服务商创建',
     provider_updated: '服务商更新',

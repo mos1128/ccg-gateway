@@ -255,6 +255,22 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
             Lang::Zh => "{}; 写入同步状态失败: {}",
             Lang::En => "{}; Failed to write sync state: {}",
         },
+        "err.pricing.override_pattern_required" => match lang {
+            Lang::Zh => "模型匹配规则不能为空",
+            Lang::En => "Model pattern must not be empty",
+        },
+        "err.pricing.override_price_invalid" => match lang {
+            Lang::Zh => "价格必须为大于等于 0 的有限数字",
+            Lang::En => "Price must be a finite number >= 0",
+        },
+        "err.pricing.override_pattern_exists" => match lang {
+            Lang::Zh => "该模型匹配规则已存在",
+            Lang::En => "Model pattern already exists",
+        },
+        "err.pricing.override_not_found" => match lang {
+            Lang::Zh => "价格覆写规则不存在",
+            Lang::En => "Price override rule not found",
+        },
         // config_patch
         "err.config_patch.missing_target_endpoint" => match lang {
             Lang::Zh => "operation `{}` 缺少 target.endpoint",

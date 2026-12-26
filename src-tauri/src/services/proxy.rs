@@ -124,8 +124,12 @@ pub fn extract_model_from_path(path: &str) -> Option<String> {
 pub struct TokenUsage {
     pub input_tokens: i64,
     pub cache_read_input_tokens: i64,
+    /// 总缓存写入 token（含 5m 与 1h），保持总 token 与命中率口径兼容。
     pub cache_creation_input_tokens: i64,
+    /// Anthropic 1 小时 TTL 缓存写入子集（计价为输入 2×，默认 5m 为 1.25×）。
+    pub cache_creation_1h_input_tokens: i64,
     pub output_tokens: i64,
+    openai_raw_prompt_tokens: i64,
     gemini_prompt_tokens: i64,
     gemini_tool_use_prompt_tokens: i64,
     gemini_candidates_token_count: i64,
@@ -349,8 +353,9 @@ pub fn parse_token_usage(data: &[u8], protocol: Protocol, usage: &mut TokenUsage
     }
 }
 
-fn apply_i64(value: &Value, key: &str, target: &mut i64) -> bool {
-    if let Some(next) = value.get(key).and_then(|v| v.as_i64()) {
+/// 流式用量分散在多个帧里，部分兼容中转会在尾帧填 0，只接受正数覆写以对齐 `ir::Usage::merge`。
+fn apply_positive_i64(value: &Value, key: &str, target: &mut i64) -> bool {
+    if let Some(next) = value.get(key).and_then(|v| v.as_i64()).filter(|v| *v > 0) {
         *target = next;
         return true;
     }
@@ -358,18 +363,39 @@ fn apply_i64(value: &Value, key: &str, target: &mut i64) -> bool {
 }
 
 fn apply_claude_usage(value: &Value, usage: &mut TokenUsage) {
-    apply_i64(value, "input_tokens", &mut usage.input_tokens);
-    apply_i64(
+    apply_positive_i64(value, "input_tokens", &mut usage.input_tokens);
+    apply_positive_i64(
         value,
         "cache_read_input_tokens",
         &mut usage.cache_read_input_tokens,
     );
-    apply_i64(
+    apply_positive_i64(
         value,
         "cache_creation_input_tokens",
         &mut usage.cache_creation_input_tokens,
     );
-    apply_i64(value, "output_tokens", &mut usage.output_tokens);
+    if let Some(creation) = value.get("cache_creation") {
+        let ephemeral_5m = creation
+            .get("ephemeral_5m_input_tokens")
+            .and_then(|v| v.as_i64())
+            .filter(|v| *v > 0);
+        let ephemeral_1h = creation
+            .get("ephemeral_1h_input_tokens")
+            .and_then(|v| v.as_i64())
+            .filter(|v| *v > 0);
+        if let Some(tokens_1h) = ephemeral_1h {
+            usage.cache_creation_1h_input_tokens = tokens_1h;
+        }
+        let inferred_total = ephemeral_5m.unwrap_or(0) + ephemeral_1h.unwrap_or(0);
+        if inferred_total > 0 {
+            usage.cache_creation_input_tokens =
+                usage.cache_creation_input_tokens.max(inferred_total);
+        }
+    }
+    usage.cache_creation_input_tokens = usage
+        .cache_creation_input_tokens
+        .max(usage.cache_creation_1h_input_tokens);
+    apply_positive_i64(value, "output_tokens", &mut usage.output_tokens);
 }
 
 fn apply_openai_usage(value: &Value, usage: &mut TokenUsage) {
@@ -380,48 +406,73 @@ fn apply_openai_usage(value: &Value, usage: &mut TokenUsage) {
         details
             .and_then(|details| details.get(key))
             .and_then(|v| v.as_i64())
+            .filter(|v| *v > 0)
     };
-    let cached_updated = detail("cached_tokens")
-        .map(|cached| {
-            usage.cache_read_input_tokens = cached;
-        })
-        .is_some();
+    let mut prompt_side_updated = false;
+    // DeepSeek 等兼容端点把缓存命中放在根字段 `prompt_cache_hit_tokens`。
+    if let Some(cached) = detail("cached_tokens").or_else(|| {
+        value
+            .get("prompt_cache_hit_tokens")
+            .and_then(|v| v.as_i64())
+            .filter(|v| *v > 0)
+    }) {
+        usage.cache_read_input_tokens = cached;
+        prompt_side_updated = true;
+    }
     // 缓存写入：OpenAI 官方用量里没有这一格，但 Responses 兼容端点普遍会给，实测两种
     // 写法都有。和 cached_tokens 一样已经算在 input_tokens 里，所以下面要一起减掉，
     // 漏读会让这部分按普通输入计价（Anthropic 的缓存写入贵 25%）。
     if let Some(written) = detail("cache_write_tokens").or_else(|| detail("cached_creation_tokens"))
     {
         usage.cache_creation_input_tokens = written;
+        prompt_side_updated = true;
     }
 
     if let Some(input) = value
         .get("input_tokens")
         .or_else(|| value.get("prompt_tokens"))
         .and_then(|v| v.as_i64())
+        .filter(|v| *v > 0)
     {
-        usage.input_tokens =
-            (input - usage.cache_read_input_tokens - usage.cache_creation_input_tokens).max(0);
-    } else if cached_updated {
-        usage.input_tokens = usage.input_tokens.max(0);
+        usage.openai_raw_prompt_tokens = input;
+        prompt_side_updated = true;
+    } else if usage.openai_raw_prompt_tokens == 0 {
+        if let Some(miss) = value
+            .get("prompt_cache_miss_tokens")
+            .and_then(|v| v.as_i64())
+            .filter(|v| *v > 0)
+        {
+            usage.openai_raw_prompt_tokens = miss + usage.cache_read_input_tokens;
+            prompt_side_updated = true;
+        }
+    }
+
+    if prompt_side_updated && usage.openai_raw_prompt_tokens > 0 {
+        usage.input_tokens = (usage.openai_raw_prompt_tokens
+            - usage.cache_read_input_tokens
+            - usage.cache_creation_input_tokens)
+            .max(0);
     }
 
     if let Some(output) = value
         .get("output_tokens")
         .or_else(|| value.get("completion_tokens"))
         .and_then(|v| v.as_i64())
+        .filter(|v| *v > 0)
     {
         usage.output_tokens = output;
     }
 }
 
 fn apply_gemini_usage(value: &Value, usage: &mut TokenUsage) {
-    let prompt_updated = apply_i64(value, "promptTokenCount", &mut usage.gemini_prompt_tokens);
-    let cached_updated = apply_i64(
+    let prompt_updated =
+        apply_positive_i64(value, "promptTokenCount", &mut usage.gemini_prompt_tokens);
+    let cached_updated = apply_positive_i64(
         value,
         "cachedContentTokenCount",
         &mut usage.cache_read_input_tokens,
     );
-    let tool_updated = apply_i64(
+    let tool_updated = apply_positive_i64(
         value,
         "toolUsePromptTokenCount",
         &mut usage.gemini_tool_use_prompt_tokens,
@@ -433,12 +484,12 @@ fn apply_gemini_usage(value: &Value, usage: &mut TokenUsage) {
             .max(0);
     }
 
-    let candidates_updated = apply_i64(
+    let candidates_updated = apply_positive_i64(
         value,
         "candidatesTokenCount",
         &mut usage.gemini_candidates_token_count,
     );
-    let thoughts_updated = apply_i64(
+    let thoughts_updated = apply_positive_i64(
         value,
         "thoughtsTokenCount",
         &mut usage.gemini_thoughts_token_count,
@@ -959,5 +1010,88 @@ mod tests {
             .map(|v| v.to_str().unwrap())
             .collect();
         assert_eq!(vals, vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn streaming_usage_ignores_zero_overwrites_for_all_protocols() {
+        let mut anth = TokenUsage::default();
+        parse_streaming_token_usage(
+            r#"data: {"type":"message_start","message":{"usage":{"input_tokens":800,"cache_read_input_tokens":45000,"cache_creation_input_tokens":1200,"output_tokens":1}}}"#,
+            Protocol::AnthropicMessages,
+            &mut anth,
+        );
+        parse_streaming_token_usage(
+            r#"data: {"type":"message_delta","usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":350}}"#,
+            Protocol::AnthropicMessages,
+            &mut anth,
+        );
+        assert_eq!(anth.input_tokens, 800);
+        assert_eq!(anth.cache_read_input_tokens, 45000);
+        assert_eq!(anth.cache_creation_input_tokens, 1200);
+        assert_eq!(anth.output_tokens, 350);
+
+        let mut openai = TokenUsage::default();
+        parse_streaming_token_usage(
+            r#"data: {"usage":{"prompt_tokens":1000,"prompt_cache_hit_tokens":600,"completion_tokens":120}}"#,
+            Protocol::OpenaiChat,
+            &mut openai,
+        );
+        parse_streaming_token_usage(
+            r#"data: {"usage":{"prompt_tokens":0,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens":0}}"#,
+            Protocol::OpenaiChat,
+            &mut openai,
+        );
+        assert_eq!(openai.input_tokens, 400);
+        assert_eq!(openai.cache_read_input_tokens, 600);
+        assert_eq!(openai.output_tokens, 120);
+
+        let mut gem = TokenUsage::default();
+        parse_streaming_token_usage(
+            r#"data: {"usageMetadata":{"promptTokenCount":500,"cachedContentTokenCount":200,"candidatesTokenCount":80,"thoughtsTokenCount":20}}"#,
+            Protocol::GeminiGenerateContent,
+            &mut gem,
+        );
+        parse_streaming_token_usage(
+            r#"data: {"usageMetadata":{"promptTokenCount":0,"cachedContentTokenCount":0,"candidatesTokenCount":0,"thoughtsTokenCount":0}}"#,
+            Protocol::GeminiGenerateContent,
+            &mut gem,
+        );
+        assert_eq!(gem.input_tokens, 300);
+        assert_eq!(gem.cache_read_input_tokens, 200);
+        assert_eq!(gem.output_tokens, 100);
+    }
+
+    #[test]
+    fn claude_usage_extracts_ephemeral_1h_and_infers_total() {
+        let mut with_total = TokenUsage::default();
+        parse_token_usage(
+            br#"{"usage":{"input_tokens":100,"cache_creation_input_tokens":500,"cache_creation":{"ephemeral_5m_input_tokens":200,"ephemeral_1h_input_tokens":300},"output_tokens":50}}"#,
+            Protocol::AnthropicMessages,
+            &mut with_total,
+        );
+        assert_eq!(with_total.cache_creation_input_tokens, 500);
+        assert_eq!(with_total.cache_creation_1h_input_tokens, 300);
+
+        let mut without_total = TokenUsage::default();
+        parse_token_usage(
+            br#"{"usage":{"input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":150,"ephemeral_1h_input_tokens":450},"output_tokens":50}}"#,
+            Protocol::AnthropicMessages,
+            &mut without_total,
+        );
+        assert_eq!(without_total.cache_creation_input_tokens, 600);
+        assert_eq!(without_total.cache_creation_1h_input_tokens, 450);
+    }
+
+    #[test]
+    fn deepseek_prompt_cache_hit_and_miss_fallback_works() {
+        let mut usage = TokenUsage::default();
+        parse_token_usage(
+            br#"{"usage":{"prompt_cache_hit_tokens":1024,"prompt_cache_miss_tokens":256,"completion_tokens":64}}"#,
+            Protocol::OpenaiChat,
+            &mut usage,
+        );
+        assert_eq!(usage.cache_read_input_tokens, 1024);
+        assert_eq!(usage.input_tokens, 256);
+        assert_eq!(usage.output_tokens, 64);
     }
 }

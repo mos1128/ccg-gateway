@@ -456,6 +456,31 @@ pub struct ModelPriceCatalogEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct ModelPriceOverride {
+    pub id: i64,
+    pub model_pattern: String,
+    pub alias_model: Option<String>,
+    pub input_price_per_m: f64,
+    pub output_price_per_m: f64,
+    pub cache_read_price_per_m: f64,
+    pub cache_creation_price_per_m: f64,
+    pub cache_creation_1h_price_per_m: Option<f64>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ModelPriceOverrideInput {
+    pub id: Option<i64>,
+    pub model_pattern: String,
+    pub alias_model: Option<String>,
+    pub input_price_per_m: Option<f64>,
+    pub output_price_per_m: Option<f64>,
+    pub cache_read_price_per_m: Option<f64>,
+    pub cache_creation_price_per_m: Option<f64>,
+    pub cache_creation_1h_price_per_m: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct PriceSyncState {
     pub id: i64,
     pub last_attempt_at: Option<i64>,
@@ -1166,6 +1191,7 @@ pub struct RequestLogItem {
     pub input_tokens: i64,
     pub cache_read_input_tokens: i64,
     pub cache_creation_input_tokens: i64,
+    pub cache_creation_1h_input_tokens: i64,
     pub output_tokens: i64,
     pub total_cost: f64,
     /// 请求完成时固化的计费单价，费用由它算出来，不随目录价或倍率变化。
@@ -1201,6 +1227,7 @@ pub struct RequestLogDetail {
     pub input_tokens: i64,
     pub cache_read_input_tokens: i64,
     pub cache_creation_input_tokens: i64,
+    pub cache_creation_1h_input_tokens: i64,
     pub output_tokens: i64,
     pub total_cost: f64,
     /// 请求完成时固化的计费单价，费用由它算出来，不随目录价或倍率变化。

@@ -782,6 +782,7 @@ pub async fn update_provider(
     }
 
     tx.commit().await.map_err(|e| e.to_string())?;
+    crate::services::provider::clear_runtime_cooldowns(id);
 
     // Log system event (only if there were actual updates)
     if has_updates
@@ -854,6 +855,7 @@ pub async fn delete_provider(
         .await
         .map_err(map_db_error)?;
     tx.commit().await.map_err(|e| e.to_string())?;
+    crate::services::provider::clear_runtime_cooldowns(id);
 
     // Log system event
     let _ = crate::services::stats::record_system_log_event(
@@ -922,6 +924,7 @@ pub async fn reset_provider_failures(
     .execute(db.inner())
     .await
     .map_err(map_db_error)?;
+    crate::services::provider::clear_runtime_cooldowns(id);
 
     // Log system event
     let _ = crate::services::stats::record_system_log_event(

@@ -611,15 +611,23 @@ function formatPrice(price: number): string {
   return Number(price.toFixed(4)).toString()
 }
 
-/** 费用浮窗按 token 类型逐行展示计算过程，四项始终列出。 */
+/** 费用浮窗按 token 类型逐行展示计算过程；有 1h 缓存写入时拆成 5m / 1h 两行。 */
 function costLines(row: RequestLogListItem): CostLine[] {
   const multiplier = row.cost.multiplier > 0 ? row.cost.multiplier : 1
+  const totalCacheCreate = Math.max(0, row.cache_creation_input_tokens)
+  const cache1h = Math.min(totalCacheCreate, Math.max(0, row.cache_creation_1h_input_tokens || 0))
+  const cache5m = Math.max(0, totalCacheCreate - cache1h)
   const items: Array<[string, number, number]> = [
     [t('logs.cost.input'), row.input_tokens, row.cost.input_price_per_m],
     [t('logs.cost.output'), row.output_tokens, row.cost.output_price_per_m],
     [t('logs.cost.cacheRead'), row.cache_read_input_tokens, row.cost.cache_read_price_per_m],
-    [t('logs.cost.cacheCreate'), row.cache_creation_input_tokens, row.cost.cache_creation_price_per_m]
   ]
+  if (cache1h > 0) {
+    items.push([t('logs.cost.cacheCreate5m'), cache5m, row.cost.cache_creation_price_per_m])
+    items.push([t('logs.cost.cacheCreate1h'), cache1h, row.cost.cache_creation_1h_price_per_m || (row.cost.input_price_per_m * 2)])
+  } else {
+    items.push([t('logs.cost.cacheCreate'), totalCacheCreate, row.cost.cache_creation_price_per_m])
+  }
   return items.map(([label, tokens, billedPrice]) => {
     const catalogPrice = billedPrice / multiplier
     return {
@@ -805,7 +813,7 @@ function formatProviderSubtitle(): string {
   return model ? t('logs.detail.providerSubtitleModel', { model }) : t('logs.detail.providerSubtitleFallback')
 }
 const EVENT_TYPE_KEYS = [
-  'no_provider_available', 'provider_blacklisted', 'provider_recovered',
+  'no_provider_available', 'provider_blacklisted', 'provider_model_cooldown', 'provider_recovered',
   'provider_created', 'provider_updated', 'provider_deleted',
   'provider_reset', 'scheduled_task_failed',
   'config_conflict', 'unknown_agent',

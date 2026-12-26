@@ -247,6 +247,7 @@ pub async fn record_request_log(
     input_tokens: i64,
     cache_read_input_tokens: i64,
     cache_creation_input_tokens: i64,
+    cache_creation_1h_input_tokens: i64,
     output_tokens: i64,
     client_method: &str,
     client_path: &str,
@@ -260,8 +261,8 @@ pub async fn record_request_log(
 
     let result = sqlx::query(
         r#"
-        INSERT INTO request_logs (created_at, finished_at, cli_type, protocol, upstream_protocol, provider_id, profile, provider_name, model_id, status_code, elapsed_ms, first_byte_ms, input_tokens, cache_read_input_tokens, cache_creation_input_tokens, output_tokens, client_method, client_path, forward_url, error_message, error_source, error_code, error_params, source_model, target_model, price_input_per_m, price_output_per_m, price_cache_read_per_m, price_cache_creation_per_m, price_multiplier, price_tier_threshold, price_source)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO request_logs (created_at, finished_at, cli_type, protocol, upstream_protocol, provider_id, profile, provider_name, model_id, status_code, elapsed_ms, first_byte_ms, input_tokens, cache_read_input_tokens, cache_creation_input_tokens, cache_creation_1h_input_tokens, output_tokens, client_method, client_path, forward_url, error_message, error_source, error_code, error_params, source_model, target_model, price_input_per_m, price_output_per_m, price_cache_read_per_m, price_cache_creation_per_m, price_cache_creation_1h_per_m, price_multiplier, price_tier_threshold, price_source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(now)
@@ -279,6 +280,7 @@ pub async fn record_request_log(
     .bind(input_tokens)
     .bind(cache_read_input_tokens)
     .bind(cache_creation_input_tokens)
+    .bind(cache_creation_1h_input_tokens)
     .bind(output_tokens)
     .bind(client_method)
     .bind(client_path)
@@ -293,6 +295,7 @@ pub async fn record_request_log(
     .bind(price.price_output_per_m)
     .bind(price.price_cache_read_per_m)
     .bind(price.price_cache_creation_per_m)
+    .bind(price.price_cache_creation_1h_per_m)
     .bind(price.price_multiplier)
     .bind(price.price_tier_threshold)
     .bind(&price.price_source)
@@ -362,6 +365,7 @@ pub async fn finish_request_log(
     input_tokens: i64,
     cache_read_input_tokens: i64,
     cache_creation_input_tokens: i64,
+    cache_creation_1h_input_tokens: i64,
     output_tokens: i64,
     client_method: &str,
     client_path: &str,
@@ -384,11 +388,11 @@ pub async fn finish_request_log(
         SET finished_at = ?, cli_type = ?, protocol = ?, upstream_protocol = ?, provider_id = ?, profile = ?,
             provider_name = ?, model_id = ?, status_code = ?,
             elapsed_ms = ?, first_byte_ms = ?, input_tokens = ?, cache_read_input_tokens = ?,
-            cache_creation_input_tokens = ?, output_tokens = ?, client_method = ?, client_path = ?,
+            cache_creation_input_tokens = ?, cache_creation_1h_input_tokens = ?, output_tokens = ?, client_method = ?, client_path = ?,
             forward_url = ?, error_message = ?, error_source = ?, error_code = ?, error_params = ?,
             source_model = ?, target_model = ?,
             price_input_per_m = ?, price_output_per_m = ?, price_cache_read_per_m = ?,
-            price_cache_creation_per_m = ?, price_multiplier = ?, price_tier_threshold = ?,
+            price_cache_creation_per_m = ?, price_cache_creation_1h_per_m = ?, price_multiplier = ?, price_tier_threshold = ?,
             price_source = ?
         WHERE id = ?
         "#,
@@ -407,6 +411,7 @@ pub async fn finish_request_log(
     .bind(input_tokens)
     .bind(cache_read_input_tokens)
     .bind(cache_creation_input_tokens)
+    .bind(cache_creation_1h_input_tokens)
     .bind(output_tokens)
     .bind(client_method)
     .bind(client_path)
@@ -421,6 +426,7 @@ pub async fn finish_request_log(
     .bind(price.price_output_per_m)
     .bind(price.price_cache_read_per_m)
     .bind(price.price_cache_creation_per_m)
+    .bind(price.price_cache_creation_1h_per_m)
     .bind(price.price_multiplier)
     .bind(price.price_tier_threshold)
     .bind(&price.price_source)

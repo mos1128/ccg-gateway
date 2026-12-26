@@ -1,9 +1,91 @@
 use crate::db::models::TestProviderResult;
 use crate::time::now_timestamp;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
 
 /// Default timeout (seconds) used when the DB setting is unavailable.
 const DEFAULT_STREAM_FIRST_BYTE_TIMEOUT: u64 = 30;
+const MIN_RATE_LIMIT_SECS: u64 = 5;
+const MAX_RATE_LIMIT_SECS: u64 = 300;
+pub const DEFAULT_MODEL_COOLDOWN_SECS: u64 = 600;
+
+#[derive(Default)]
+struct RuntimeCooldowns {
+    rate_limits: HashMap<i64, i64>,
+    model_cooldowns: HashMap<(i64, String), i64>,
+}
+
+fn runtime_cooldowns() -> &'static RwLock<RuntimeCooldowns> {
+    static STORE: OnceLock<RwLock<RuntimeCooldowns>> = OnceLock::new();
+    STORE.get_or_init(|| RwLock::new(RuntimeCooldowns::default()))
+}
+
+fn normalize_model_key(model: &str) -> String {
+    model.trim().to_ascii_lowercase()
+}
+
+pub fn set_provider_rate_limit(provider_id: i64, retry_after_secs: u64) {
+    let duration = retry_after_secs.clamp(MIN_RATE_LIMIT_SECS, MAX_RATE_LIMIT_SECS) as i64;
+    let until = now_timestamp() + duration;
+    if let Ok(mut store) = runtime_cooldowns().write() {
+        store.rate_limits.insert(provider_id, until);
+    }
+}
+
+pub fn get_provider_rate_limit_until(provider_id: i64) -> Option<i64> {
+    let now = now_timestamp();
+    let store = runtime_cooldowns().read().ok()?;
+    let until = *store.rate_limits.get(&provider_id)?;
+    (until > now).then_some(until)
+}
+
+pub fn set_provider_model_cooldown(provider_id: i64, model: &str, duration_secs: u64) {
+    let key = normalize_model_key(model);
+    if key.is_empty() {
+        return;
+    }
+    let until = now_timestamp() + duration_secs.max(1) as i64;
+    if let Ok(mut store) = runtime_cooldowns().write() {
+        store.model_cooldowns.insert((provider_id, key), until);
+    }
+}
+
+pub fn get_provider_model_cooldown_until(provider_id: i64, model: &str) -> Option<i64> {
+    let key = normalize_model_key(model);
+    if key.is_empty() {
+        return None;
+    }
+    let now = now_timestamp();
+    let store = runtime_cooldowns().read().ok()?;
+    let until = *store.model_cooldowns.get(&(provider_id, key))?;
+    (until > now).then_some(until)
+}
+
+pub fn clear_provider_rate_limit(provider_id: i64) {
+    if let Ok(mut store) = runtime_cooldowns().write() {
+        store.rate_limits.remove(&provider_id);
+    }
+}
+
+pub fn clear_provider_model_cooldown(provider_id: i64, model: &str) {
+    let key = normalize_model_key(model);
+    if key.is_empty() {
+        return;
+    }
+    if let Ok(mut store) = runtime_cooldowns().write() {
+        store.model_cooldowns.remove(&(provider_id, key));
+    }
+}
+
+pub fn clear_runtime_cooldowns(provider_id: i64) {
+    if let Ok(mut store) = runtime_cooldowns().write() {
+        store.rate_limits.remove(&provider_id);
+        store
+            .model_cooldowns
+            .retain(|(pid, _), _| *pid != provider_id);
+    }
+}
 
 /// Read `stream_first_byte_timeout` from timeout_settings.
 /// Falls back to 30s if the row is missing or the query fails.
@@ -26,6 +108,7 @@ pub async fn get_stream_first_byte_timeout(db: &SqlitePool) -> u64 {
 /// Returns true when the provider actually recovered (had failures and
 /// was not currently blacklisted).
 pub async fn record_success(db: &SqlitePool, provider_id: i64) -> Result<bool, sqlx::Error> {
+    clear_provider_rate_limit(provider_id);
     let now = now_timestamp();
     let mut tx = db.begin().await?;
 
@@ -545,5 +628,32 @@ fn apply_captured_header_override(
         ) {
             headers.insert(name, value);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_cooldowns_isolate_models_and_clear_cleanly() {
+        let pid = i64::MAX - 42;
+        clear_runtime_cooldowns(pid);
+
+        set_provider_rate_limit(pid, 1);
+        let rl = get_provider_rate_limit_until(pid).expect("should clamp to >= 5s");
+        assert!(rl >= now_timestamp() + 4);
+
+        set_provider_model_cooldown(pid, "Claude-Haiku-4-5", 60);
+        assert!(get_provider_model_cooldown_until(pid, "claude-haiku-4-5").is_some());
+        assert!(get_provider_model_cooldown_until(pid, "claude-sonnet-4-5").is_none());
+
+        clear_provider_model_cooldown(pid, "claude-haiku-4-5");
+        assert!(get_provider_model_cooldown_until(pid, "claude-haiku-4-5").is_none());
+
+        set_provider_model_cooldown(pid, "model-a", 60);
+        clear_runtime_cooldowns(pid);
+        assert!(get_provider_rate_limit_until(pid).is_none());
+        assert!(get_provider_model_cooldown_until(pid, "model-a").is_none());
     }
 }

@@ -437,7 +437,15 @@ pub async fn proxy_handler_catchall(
     // 异常时用它兜底，避免单请求内无限重试。
     const MAX_ATTEMPTS_PER_PROVIDER: usize = 50;
 
-    for provider_with_maps in &providers {
+    // 按运行时冷却状态分层排序（层内保持 sort_order）：
+    // Ready -> 限流降级兜底 -> 模型级冷却兜底（仅前两层全空时启用）。
+    let ordered_providers = partition_providers_by_cooldown(
+        &providers,
+        extracted_model.as_deref(),
+        model_mapping_enabled,
+    );
+
+    for (provider_idx, provider_with_maps) in ordered_providers.iter().enumerate() {
         let provider = &provider_with_maps.provider;
         let provider_id = provider.id;
         let provider_name = provider.name.clone();
@@ -731,13 +739,16 @@ pub async fn proxy_handler_catchall(
             };
 
             let status_code = response.status().as_u16();
+            let mut buffered_error_body: Option<Bytes> = None;
             // 上游拒了历史里的思考块：这些签名/密文只可能是跨上游回放留下的，剥掉
-            // 回放再发一次，其余错误照常走重试与轮转。透传路径也检查，避免信封/空
-            // 签名块被原生上游拒后一直卡在 400 无法故障转移。
-            if !rectified && is_client_request_error(status_code) {
-                let (rejected, buffered) = thinking_rejected(response).await;
+            // 回放再发一次；429 也需要读错误体以区分账单欠费与瞬时限流。
+            if (!rectified && is_client_request_error(status_code)) || status_code == 429 {
+                let (bytes, buffered) = buffer_error_body(response).await;
                 response = buffered;
-                if rejected {
+                if !rectified
+                    && is_client_request_error(status_code)
+                    && rejects_thinking(&String::from_utf8_lossy(&bytes).to_lowercase())
+                {
                     rectified = true;
                     tracing::warn!(
                         provider_id,
@@ -747,45 +758,128 @@ pub async fn proxy_handler_catchall(
                     drain_response_body(response).await;
                     continue;
                 }
+                buffered_error_body = Some(bytes);
             }
-            // 客户端错误（400/413/422）：请求本身的问题，换渠道也会被同样拒绝，
-            // 直接回给客户端，不重试也不计入熔断（渠道没坏，是请求的锅）。
-            if !is_channel_failure(status_code) {
+
+            if status_code < 400 {
                 return Ok(response);
             }
 
-            // 401/403/404（凭证/资源错误）不会自愈：直接按最小档拉黑，
-            // 本请求内不再重试该服务商，切换下一个。
-            if matches!(status_code, 401 | 403 | 404) {
-                tracing::warn!(
-                    provider_id,
-                    provider = %provider_name,
-                    status = %status_code,
-                    "Provider authentication/not-found error, blacklisting first tier"
-                );
-                if let Some(previous) = last_failure.replace(response) {
-                    drain_response_body(previous).await;
-                }
-                skipped.insert(provider_id);
-                blacklist_provider_first_tier(&state, provider_id).await;
-                break;
-            }
-
-            tracing::warn!(
-                provider_id,
-                provider = %provider_name,
-                status = %status_code,
-                attempt = attempt + 1,
-                "Provider attempt failed"
+            let action = classify_upstream_error(
+                status_code,
+                response.headers(),
+                buffered_error_body.as_deref().unwrap_or(&[]),
             );
-            if let Some(previous) = last_failure.replace(response) {
-                drain_response_body(previous).await;
+            match action {
+                UpstreamErrorAction::ClientError => {
+                    // 客户端错误（400/413/422）：请求本身的问题，换渠道也会被同样拒绝，
+                    // 直接回给客户端，不重试也不计入熔断。
+                    return Ok(response);
+                }
+                UpstreamErrorAction::AccountUnusable => {
+                    // 401/402/403 或明确余额/账单耗尽的 429：不会自愈，按最小档熔断并切换下一家。
+                    tracing::warn!(
+                        provider_id,
+                        provider = %provider_name,
+                        status = %status_code,
+                        "Provider authentication/billing error, blacklisting first tier"
+                    );
+                    if let Some(previous) = last_failure.replace(response) {
+                        drain_response_body(previous).await;
+                    }
+                    skipped.insert(provider_id);
+                    blacklist_provider_first_tier(&state, provider_id).await;
+                    break;
+                }
+                UpstreamErrorAction::ModelUnavailable => {
+                    // 404 模型不可用：仅对当前 (provider, model) 做内存短时冷却，不误杀整家服务商。
+                    tracing::warn!(
+                        provider_id,
+                        provider = %provider_name,
+                        model = ?model_id,
+                        status = %status_code,
+                        "Provider returned 404, applying model-level cooldown"
+                    );
+                    if let Some(ref m) = model_id {
+                        provider_service::set_provider_model_cooldown(
+                            provider_id,
+                            m,
+                            provider_service::DEFAULT_MODEL_COOLDOWN_SECS,
+                        );
+                        let payload = serde_json::json!({
+                            "type": "provider_model_cooldown",
+                            "provider": provider_name,
+                            "model": m,
+                        });
+                        let _ = stats_service::record_system_log_event_dedup(
+                            &state.log_db,
+                            "provider_model_cooldown",
+                            "logs.sysLog.provider_model_cooldown",
+                            payload,
+                            600,
+                        )
+                        .await;
+                    }
+                    if let Some(previous) = last_failure.replace(response) {
+                        drain_response_body(previous).await;
+                    }
+                    skipped.insert(provider_id);
+                    break;
+                }
+                UpstreamErrorAction::RateLimited { retry_after_secs } => {
+                    provider_service::set_provider_rate_limit(provider_id, retry_after_secs);
+                    let has_other_candidate = ordered_providers[provider_idx + 1..]
+                        .iter()
+                        .any(|p| !skipped.contains(&p.provider.id));
+                    if has_other_candidate {
+                        tracing::warn!(
+                            provider_id,
+                            provider = %provider_name,
+                            retry_after_secs,
+                            "Provider rate limited, failing over immediately"
+                        );
+                        if let Some(previous) = last_failure.replace(response) {
+                            drain_response_body(previous).await;
+                        }
+                        skipped.insert(provider_id);
+                        break;
+                    }
+                    if attempt == 0 && retry_after_secs <= 5 {
+                        tracing::warn!(
+                            provider_id,
+                            provider = %provider_name,
+                            retry_after_secs,
+                            "Last candidate rate limited with short Retry-After, retrying once"
+                        );
+                        drain_response_body(response).await;
+                        tokio::time::sleep(std::time::Duration::from_secs(
+                            retry_after_secs.max(1),
+                        ))
+                        .await;
+                        attempt += 1;
+                        continue;
+                    }
+                    if let Some(previous) = last_failure.replace(response) {
+                        drain_response_body(previous).await;
+                    }
+                    break;
+                }
+                UpstreamErrorAction::TransientFailure => {
+                    tracing::warn!(
+                        provider_id,
+                        provider = %provider_name,
+                        status = %status_code,
+                        attempt = attempt + 1,
+                        "Provider attempt failed"
+                    );
+                    if let Some(previous) = last_failure.replace(response) {
+                        drain_response_body(previous).await;
+                    }
+                    // 每次失败计入连续失败计数，命中熔断档位即拉黑。
+                    record_provider_failure(&state, provider_id).await;
+                    attempt += 1;
+                }
             }
-
-            // 每次失败计入连续失败计数，命中熔断档位即拉黑（见循环顶部的
-            // provider_unavailable 检查，拉黑后切换下一个服务商）。
-            record_provider_failure(&state, provider_id).await;
-            attempt += 1;
         }
     }
 
@@ -1054,8 +1148,127 @@ fn is_client_request_error(status: u16) -> bool {
     matches!(status, 400 | 413 | 422)
 }
 
-fn is_channel_failure(status: u16) -> bool {
-    status >= 400 && !is_client_request_error(status)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UpstreamErrorAction {
+    ClientError,
+    AccountUnusable,
+    ModelUnavailable,
+    RateLimited { retry_after_secs: u64 },
+    TransientFailure,
+}
+
+fn parse_retry_after_secs(headers: &axum::http::HeaderMap) -> Option<u64> {
+    let raw = headers
+        .get(axum::http::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    if let Ok(secs) = raw.parse::<u64>() {
+        return Some(secs);
+    }
+    let dt = chrono::DateTime::parse_from_rfc2822(raw).ok()?;
+    let delta = dt.timestamp() - crate::time::now_timestamp();
+    Some(delta.max(1) as u64)
+}
+
+fn is_billing_exhausted_429(body: &[u8]) -> bool {
+    if body.is_empty() {
+        return false;
+    }
+    let lower = String::from_utf8_lossy(body).to_lowercase();
+    // 刻意不匹配裸 "quota"：Gemini 每分钟 RPM 限流文案包含 quota 字样。
+    const BILLING_PHRASES: &[&str] = &[
+        "insufficient_quota",
+        "credit balance is too low",
+        "credit_balance",
+        "insufficient balance",
+        "insufficient_balance",
+        "balance is not enough",
+        "balance_not_enough",
+        "billing_not_active",
+        "billing hard limit",
+        "payment required",
+        "account_deactivated",
+        "余额不足",
+        "额度已用尽",
+        "额度不足",
+    ];
+    BILLING_PHRASES.iter().any(|phrase| lower.contains(phrase))
+}
+
+fn classify_upstream_error(
+    status_code: u16,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+) -> UpstreamErrorAction {
+    match status_code {
+        401 | 402 | 403 => UpstreamErrorAction::AccountUnusable,
+        404 => UpstreamErrorAction::ModelUnavailable,
+        429 => {
+            if is_billing_exhausted_429(body) {
+                UpstreamErrorAction::AccountUnusable
+            } else {
+                UpstreamErrorAction::RateLimited {
+                    retry_after_secs: parse_retry_after_secs(headers).unwrap_or(30),
+                }
+            }
+        }
+        400 | 413 | 422 => UpstreamErrorAction::ClientError,
+        _ => UpstreamErrorAction::TransientFailure,
+    }
+}
+
+fn resolve_provider_effective_model(
+    provider_with_maps: &crate::services::routing::ProviderWithMaps,
+    extracted_model: Option<&str>,
+    model_mapping_enabled: bool,
+) -> Option<String> {
+    let model = extracted_model?;
+    if model_mapping_enabled {
+        for map in &provider_with_maps.model_maps {
+            if crate::services::proxy::wildcard_match(&map.source_model, model) {
+                return Some(map.target_model.clone());
+            }
+        }
+    }
+    Some(model.to_string())
+}
+
+fn partition_providers_by_cooldown<'a>(
+    providers: &'a [crate::services::routing::ProviderWithMaps],
+    extracted_model: Option<&str>,
+    model_mapping_enabled: bool,
+) -> Vec<&'a crate::services::routing::ProviderWithMaps> {
+    let mut ready = Vec::new();
+    let mut rate_limited = Vec::new();
+    let mut model_cooled = Vec::new();
+
+    for pwm in providers {
+        let pid = pwm.provider.id;
+        let eff_model =
+            resolve_provider_effective_model(pwm, extracted_model, model_mapping_enabled);
+        let model_until = eff_model
+            .as_deref()
+            .and_then(|m| provider_service::get_provider_model_cooldown_until(pid, m));
+        if let Some(until) = model_until {
+            model_cooled.push((until, pwm));
+            continue;
+        }
+        if let Some(until) = provider_service::get_provider_rate_limit_until(pid) {
+            rate_limited.push((until, pwm));
+            continue;
+        }
+        ready.push(pwm);
+    }
+
+    if ready.is_empty() && rate_limited.is_empty() {
+        model_cooled.sort_by_key(|(until, _)| *until);
+        return model_cooled.into_iter().map(|(_, p)| p).collect();
+    }
+
+    rate_limited.sort_by_key(|(until, _)| *until);
+    ready.extend(rate_limited.into_iter().map(|(_, p)| p));
+    ready
 }
 
 /// Whether this channel should no longer receive retries. Disabled, deleted,
@@ -1102,8 +1315,8 @@ fn rejects_thinking(message: &str) -> bool {
         .any(|keywords| keywords.iter().all(|keyword| message.contains(keyword)))
 }
 
-/// 4xx 的错误体上游一定已经发全，读出来判定完原样装回去，好继续往下走。
-async fn thinking_rejected(response: Response<Body>) -> (bool, Response<Body>) {
+/// 4xx / 429 的错误体读取出来供分类与整流判定，再原样装回 Response。
+async fn buffer_error_body(response: Response<Body>) -> (Bytes, Response<Body>) {
     let (parts, body) = response.into_parts();
     let bytes = match axum::body::to_bytes(body, MAX_ERROR_BODY).await {
         Ok(bytes) => bytes,
@@ -1112,7 +1325,7 @@ async fn thinking_rejected(response: Response<Body>) -> (bool, Response<Body>) {
         Err(error) => {
             tracing::warn!(status = %parts.status, %error, "读取上游错误响应体失败");
             return (
-                false,
+                Bytes::new(),
                 json_error_response(
                     parts.status,
                     "upstream_error",
@@ -1121,8 +1334,7 @@ async fn thinking_rejected(response: Response<Body>) -> (bool, Response<Body>) {
             );
         }
     };
-    let rejected = rejects_thinking(&String::from_utf8_lossy(&bytes).to_lowercase());
-    (rejected, Response::from_parts(parts, Body::from(bytes)))
+    (bytes.clone(), Response::from_parts(parts, Body::from(bytes)))
 }
 
 fn json_error_response(status: StatusCode, error_type: &str, message: &str) -> Response<Body> {
@@ -1148,11 +1360,12 @@ fn build_passthrough_error_response(
 ) -> Response<Body> {
     let mut builder = Response::builder().status(status);
 
-    // Copy relevant headers from upstream (content-type, etc.)
+    // Copy relevant headers from upstream (content-type, content-language, retry-after)
     for (name, value) in upstream_headers.iter() {
         let name_str = name.as_str();
         if name_str.eq_ignore_ascii_case("content-type")
             || name_str.eq_ignore_ascii_case("content-language")
+            || name_str.eq_ignore_ascii_case("retry-after")
         {
             if let Ok(header_name) = axum::http::HeaderName::from_bytes(name.as_str().as_bytes()) {
                 if let Ok(header_value) = axum::http::HeaderValue::from_bytes(value.as_bytes()) {
@@ -3008,6 +3221,9 @@ async fn handle_streaming_request(
         let elapsed = start_time.elapsed().as_millis() as i64;
         let first_byte_ms = (*first_chunk_ms.lock().await).unwrap_or(first_byte_fallback_ms);
         if !client_cancelled && stream_failure.is_none() && log_is_success {
+            if let Some(ref m) = log_model_id {
+                provider_service::clear_provider_model_cooldown(log_provider_id, m);
+            }
             record_provider_success(&log_state, log_provider_id, &log_provider_name).await;
         } else if !client_cancelled {
             record_provider_failure(&log_state, log_provider_id).await;
@@ -3381,6 +3597,9 @@ async fn handle_non_streaming_request(
     // Record success. Failure paths have all returned above with an error
     // response, so only the success path reaches here; the failover loop in
     // the caller records failures once per provider per request.
+    if let Some(m) = model_id {
+        provider_service::clear_provider_model_cooldown(provider_id, m);
+    }
     record_provider_success(state, provider_id, provider_name).await;
 
     // Record stats
@@ -3454,7 +3673,7 @@ fn filter_log_detail(log_info: &mut RequestLogInfo, mode: &str, is_success: bool
 
 async fn emit_request_log_event(state: &Arc<AppState>, event: &str, log_id: i64) {
     let log_item = sqlx::query_as::<_, RequestLogItem>(
-        "SELECT id, created_at, finished_at, cli_type, protocol, upstream_protocol, provider_id, profile, provider_name, model_id, status_code, elapsed_ms, first_byte_ms, input_tokens, cache_read_input_tokens, cache_creation_input_tokens, output_tokens, 0.0 as total_cost, price_input_per_m, price_output_per_m, price_cache_read_per_m, price_cache_creation_per_m, price_multiplier, price_tier_threshold, price_source, client_method, client_path, source_model, target_model FROM request_logs WHERE id = ?",
+        "SELECT id, created_at, finished_at, cli_type, protocol, upstream_protocol, provider_id, profile, provider_name, model_id, status_code, elapsed_ms, first_byte_ms, input_tokens, cache_read_input_tokens, cache_creation_input_tokens, cache_creation_1h_input_tokens, output_tokens, 0.0 as total_cost, price_input_per_m, price_output_per_m, price_cache_read_per_m, price_cache_creation_per_m, price_cache_creation_1h_per_m, price_multiplier, price_tier_threshold, price_source, client_method, client_path, source_model, target_model FROM request_logs WHERE id = ?",
     )
     .bind(log_id)
     .fetch_one(&state.log_db)
@@ -3466,6 +3685,7 @@ async fn emit_request_log_event(state: &Arc<AppState>, event: &str, log_id: i64)
             item.input_tokens,
             item.cache_read_input_tokens,
             item.cache_creation_input_tokens,
+            item.cache_creation_1h_input_tokens,
             item.output_tokens,
         );
         item.total_cost = total_cost;
@@ -3577,6 +3797,7 @@ async fn record_request_stats(
         usage.input_tokens,
         usage.cache_read_input_tokens,
         usage.cache_creation_input_tokens,
+        usage.cache_creation_1h_input_tokens,
         usage.output_tokens,
     );
 
@@ -3627,6 +3848,7 @@ async fn record_request_stats(
             usage.input_tokens,
             usage.cache_read_input_tokens,
             usage.cache_creation_input_tokens,
+            usage.cache_creation_1h_input_tokens,
             usage.output_tokens,
             client_method,
             client_path,
@@ -3657,6 +3879,7 @@ async fn record_request_stats(
             usage.input_tokens,
             usage.cache_read_input_tokens,
             usage.cache_creation_input_tokens,
+            usage.cache_creation_1h_input_tokens,
             usage.output_tokens,
             client_method,
             client_path,
@@ -3957,5 +4180,78 @@ mod tests {
         parse_token_usage(trimmed, Protocol::AnthropicMessages, &mut usage);
         assert_eq!(usage.input_tokens, 12);
         assert_eq!(usage.output_tokens, 34);
+    }
+
+    #[test]
+    fn parse_retry_after_supports_delta_seconds_and_http_date() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            axum::http::header::RETRY_AFTER,
+            HeaderValue::from_static("15"),
+        );
+        assert_eq!(parse_retry_after_secs(&h), Some(15));
+
+        let future = (chrono::Utc::now() + chrono::Duration::seconds(20)).to_rfc2822();
+        let mut h_date = HeaderMap::new();
+        h_date.insert(
+            axum::http::header::RETRY_AFTER,
+            HeaderValue::from_str(&future).unwrap(),
+        );
+        let parsed = parse_retry_after_secs(&h_date).expect("should parse RFC 2822 date");
+        assert!((10..=25).contains(&parsed), "unexpected delta: {parsed}");
+    }
+
+    #[test]
+    fn classify_upstream_error_separates_billing_rate_limit_and_model_404() {
+        let empty = HeaderMap::new();
+        assert_eq!(
+            classify_upstream_error(401, &empty, b""),
+            UpstreamErrorAction::AccountUnusable
+        );
+        assert_eq!(
+            classify_upstream_error(402, &empty, b""),
+            UpstreamErrorAction::AccountUnusable
+        );
+        assert_eq!(
+            classify_upstream_error(403, &empty, b""),
+            UpstreamErrorAction::AccountUnusable
+        );
+        assert_eq!(
+            classify_upstream_error(404, &empty, b"model not found"),
+            UpstreamErrorAction::ModelUnavailable
+        );
+        assert_eq!(
+            classify_upstream_error(400, &empty, b"bad request"),
+            UpstreamErrorAction::ClientError
+        );
+        assert_eq!(
+            classify_upstream_error(503, &empty, b"overloaded"),
+            UpstreamErrorAction::TransientFailure
+        );
+
+        // Gemini RPM 429 文案包含裸 quota，不得误判为账户欠费
+        let mut h = HeaderMap::new();
+        h.insert(
+            axum::http::header::RETRY_AFTER,
+            HeaderValue::from_static("12"),
+        );
+        assert_eq!(
+            classify_upstream_error(
+                429,
+                &h,
+                br#"{"error":{"message":"Quota exceeded for quota metric 'Generate Content API requests per minute'"}}"#,
+            ),
+            UpstreamErrorAction::RateLimited { retry_after_secs: 12 }
+        );
+
+        // 明确余额/账单耗尽 429 走 AccountUnusable
+        assert_eq!(
+            classify_upstream_error(429, &h, br#"{"error":{"code":"insufficient_quota"}}"#),
+            UpstreamErrorAction::AccountUnusable
+        );
+        assert_eq!(
+            classify_upstream_error(429, &empty, "当前账号余额不足".as_bytes()),
+            UpstreamErrorAction::AccountUnusable
+        );
     }
 }

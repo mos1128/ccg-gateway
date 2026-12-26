@@ -1,5 +1,7 @@
 use super::*;
-use crate::db::models::{ModelPriceCatalogEntry, PriceSyncState};
+use crate::db::models::{
+    ModelPriceCatalogEntry, ModelPriceOverride, ModelPriceOverrideInput, PriceSyncState,
+};
 
 #[tauri::command]
 pub async fn get_price_sync_status(db: State<'_, SqlitePool>) -> Result<PriceSyncState> {
@@ -39,4 +41,24 @@ pub async fn get_model_price_catalog(
     .fetch_all(db.inner())
     .await
     .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn get_model_price_overrides(
+    db: State<'_, SqlitePool>,
+) -> Result<Vec<ModelPriceOverride>> {
+    crate::services::pricing::list_overrides(db.inner()).await
+}
+
+#[tauri::command]
+pub async fn save_model_price_override(
+    db: State<'_, SqlitePool>,
+    input: ModelPriceOverrideInput,
+) -> Result<ModelPriceOverride> {
+    crate::services::pricing::save_override(db.inner(), input).await
+}
+
+#[tauri::command]
+pub async fn delete_model_price_override(db: State<'_, SqlitePool>, id: i64) -> Result<()> {
+    crate::services::pricing::delete_override(db.inner(), id).await
 }

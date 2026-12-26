@@ -181,16 +181,36 @@ fn parse_usage(value: Option<&Value>) -> Usage {
             .and_then(Value::as_i64)
             .unwrap_or(0)
     };
-    let cached = detail("cached_tokens");
+    let cached = match detail("cached_tokens") {
+        0 => value
+            .get("prompt_cache_hit_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        val => val,
+    };
     // 同 Responses 侧：缓存写入不是官方字段，兼容端点会给，且已经算进 prompt_tokens。
     let written = match detail("cache_write_tokens") {
         0 => detail("cached_creation_tokens"),
         value => value,
     };
-    let prompt = value
+    let prompt = match value
         .get("prompt_tokens")
         .and_then(Value::as_i64)
-        .unwrap_or(0);
+        .unwrap_or(0)
+    {
+        0 => {
+            let miss = value
+                .get("prompt_cache_miss_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if miss > 0 {
+                miss + cached
+            } else {
+                0
+            }
+        }
+        val => val,
+    };
     Usage {
         input: (prompt - cached - written).max(0),
         cache_read: cached,

@@ -250,6 +250,29 @@ export interface ModelPriceCatalogEntry {
   fetched_at: number
 }
 
+export interface ModelPriceOverride {
+  id: number
+  model_pattern: string
+  alias_model: string | null
+  input_price_per_m: number
+  output_price_per_m: number
+  cache_read_price_per_m: number
+  cache_creation_price_per_m: number
+  cache_creation_1h_price_per_m: number | null
+  updated_at: number
+}
+
+export interface ModelPriceOverrideInput {
+  id?: number | null
+  model_pattern: string
+  alias_model?: string | null
+  input_price_per_m?: number
+  output_price_per_m?: number
+  cache_read_price_per_m?: number
+  cache_creation_price_per_m?: number
+  cache_creation_1h_price_per_m?: number | null
+}
+
 export type RedactionMode = 'inherit' | 'force_on' | 'force_off'
 export type RedactionRuleKind = 'exact' | 'regex'
 export type RedactionCategory = 'ai_cloud' | 'credentials' | 'database' | 'config_secrets' | 'pii' | 'custom'
@@ -766,9 +789,10 @@ export interface CostBreakdown {
   output_price_per_m: number
   cache_read_price_per_m: number
   cache_creation_price_per_m: number
+  cache_creation_1h_price_per_m: number
   /** 命中的分层档阈值，走基准价时为 null。 */
   tier_threshold_tokens: number | null
-  /** 价格来源（models.dev 的厂商渠道 id），未命中目录时为 null。 */
+  /** 价格来源（models.dev 的厂商渠道 id 或 custom），未命中目录时为 null。 */
   source: string | null
 }
 
@@ -790,6 +814,7 @@ export interface RequestLogListItem {
   input_tokens: number
   cache_read_input_tokens: number
   cache_creation_input_tokens: number
+  cache_creation_1h_input_tokens: number
   output_tokens: number
   total_cost: number
   cost: CostBreakdown

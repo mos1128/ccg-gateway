@@ -374,7 +374,13 @@ fn parse_usage(value: Option<&Value>) -> Usage {
             .and_then(Value::as_i64)
             .unwrap_or(0)
     };
-    let cached = detail("cached_tokens");
+    let cached = match detail("cached_tokens") {
+        0 => value
+            .get("prompt_cache_hit_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        val => val,
+    };
     // 官方用量没有缓存写入这一格，兼容端点普遍会给，实测 cache_write_tokens 与
     // cached_creation_tokens 两种写法都有。它和 cached_tokens 一样已经算进
     // input_tokens，所以要一起减掉才是 Anthropic 语义的「不含缓存的输入」。
@@ -382,10 +388,24 @@ fn parse_usage(value: Option<&Value>) -> Usage {
         0 => detail("cached_creation_tokens"),
         value => value,
     };
-    let input = value
+    let input = match value
         .get("input_tokens")
         .and_then(Value::as_i64)
-        .unwrap_or(0);
+        .unwrap_or(0)
+    {
+        0 => {
+            let miss = value
+                .get("prompt_cache_miss_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if miss > 0 {
+                miss + cached
+            } else {
+                0
+            }
+        }
+        val => val,
+    };
     Usage {
         input: (input - cached - written).max(0),
         cache_read: cached,

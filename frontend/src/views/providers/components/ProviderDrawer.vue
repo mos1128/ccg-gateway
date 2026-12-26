@@ -191,7 +191,9 @@
                     <div class="tooltip-title">{{ t('providers.tiers.tipTitle') }}</div>
                     <div class="tooltip-item" style="margin-bottom: 4px;">{{ t('providers.tiers.tipRetry') }}</div>
                     <div class="tooltip-item" style="margin-bottom: 4px;">{{ t('providers.tiers.tipReach') }}</div>
-                    <div class="tooltip-item" style="margin-bottom: 4px;"><strong>401/403/404</strong>{{ t('providers.tiers.tipAuthCode') }}</div>
+                    <div class="tooltip-item" style="margin-bottom: 4px;"><strong>401/402/403</strong>{{ t('providers.tiers.tipAuthCode') }}</div>
+                    <div class="tooltip-item" style="margin-bottom: 4px;"><strong>404</strong>{{ t('providers.tiers.tipModelCode') }}</div>
+                    <div class="tooltip-item" style="margin-bottom: 4px;"><strong>429</strong>{{ t('providers.tiers.tipRateLimitCode') }}</div>
                     <div class="tooltip-item" style="margin-bottom: 4px;"><strong>400/413/422</strong>{{ t('providers.tiers.tipClientCode') }}</div>
                     <div class="tooltip-item" style="border-top: 1px solid var(--v2-surface-2); padding-top: 8px; margin-top: 8px;">
                       {{ t('providers.tiers.tipKeepPrefix') }}<strong>{{ t('providers.tiers.tipClear') }}</strong>{{ t('providers.tiers.tipRepeatSuffix') }}

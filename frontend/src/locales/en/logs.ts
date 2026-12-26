@@ -59,9 +59,12 @@ export default {
     input: 'Input',
     output: 'Output',
     cacheRead: 'Cache read',
-    cacheCreate: 'Cache write'
+    cacheCreate: 'Cache write',
+    cacheCreate5m: 'Cache 5m',
+    cacheCreate1h: 'Cache 1h'
   },
   costSource: {
+    custom: 'Custom',
     openai: 'OpenAI',
     anthropic: 'Anthropic',
     google: 'Google',
@@ -127,7 +130,8 @@ export default {
     protocol_conflict: 'Request {path} of Agent {agent_id} matched {matched_protocols}; selected {selected_protocol}',
     passthrough_failed: 'Passthrough {method} {path} failed (provider {provider}): {reason}',
     provider_blacklisted: 'Provider {provider} was blacklisted after consecutive failures',
-    provider_blacklisted_credentials: 'Provider {provider} was blacklisted at the lowest tier due to credential/resource errors (401/403/404)',
+    provider_blacklisted_credentials: 'Provider {provider} was blacklisted at the lowest tier due to credential/billing errors (401/402/403 or exhausted balance)',
+    provider_model_cooldown: 'Model {model} on provider {provider} returned 404 and entered a temporary model-level cooldown',
     provider_recovered: 'Provider {provider} recovered',
     provider_created: 'Provider {provider} created',
     provider_updated: 'Provider {provider} updated',
@@ -150,6 +154,7 @@ export default {
   eventType: {
     no_provider_available: 'No provider available',
     provider_blacklisted: 'Provider blacklisted',
+    provider_model_cooldown: 'Model cooldown',
     provider_recovered: 'Provider recovered',
     provider_created: 'Provider created',
     provider_updated: 'Provider updated',

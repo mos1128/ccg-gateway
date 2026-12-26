@@ -97,7 +97,7 @@ impl DatabaseSchema {
     /// 获取当前主数据库 Schema
     pub fn current() -> Self {
         Self {
-            version: 46,
+            version: 47,
             tables: Self::define_main_tables(),
             indexes: Vec::new(),
         }
@@ -106,7 +106,7 @@ impl DatabaseSchema {
     /// 获取日志数据库 Schema
     pub fn log_schema() -> Self {
         Self {
-            version: 20,
+            version: 21,
             tables: Self::define_log_tables(),
             indexes: Self::define_log_indexes(),
         }
@@ -482,6 +482,72 @@ impl DatabaseSchema {
                 ],
                 primary_key: vec!["model_key".to_string()],
                 unique_constraints: vec![],
+            },
+        );
+
+        // model_price_overrides 表：用户自定义的模型别名或固定单价覆写（优先于官方目录）。
+        tables.insert(
+            "model_price_overrides".to_string(),
+            TableDefinition {
+                name: "model_price_overrides".to_string(),
+                columns: vec![
+                    ColumnDefinition {
+                        name: "id".to_string(),
+                        data_type: "INTEGER".to_string(),
+                        nullable: false,
+                        default_value: None,
+                    },
+                    ColumnDefinition {
+                        name: "model_pattern".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: false,
+                        default_value: None,
+                    },
+                    ColumnDefinition {
+                        name: "alias_model".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: true,
+                        default_value: None,
+                    },
+                    ColumnDefinition {
+                        name: "input_price_per_m".to_string(),
+                        data_type: "REAL".to_string(),
+                        nullable: false,
+                        default_value: Some("0".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "output_price_per_m".to_string(),
+                        data_type: "REAL".to_string(),
+                        nullable: false,
+                        default_value: Some("0".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "cache_read_price_per_m".to_string(),
+                        data_type: "REAL".to_string(),
+                        nullable: false,
+                        default_value: Some("0".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "cache_creation_price_per_m".to_string(),
+                        data_type: "REAL".to_string(),
+                        nullable: false,
+                        default_value: Some("0".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "cache_creation_1h_price_per_m".to_string(),
+                        data_type: "REAL".to_string(),
+                        nullable: true,
+                        default_value: None,
+                    },
+                    ColumnDefinition {
+                        name: "updated_at".to_string(),
+                        data_type: "INTEGER".to_string(),
+                        nullable: false,
+                        default_value: None,
+                    },
+                ],
+                primary_key: vec!["id".to_string()],
+                unique_constraints: vec![vec!["model_pattern".to_string()]],
             },
         );
 
@@ -1519,6 +1585,19 @@ impl DatabaseSchema {
                     ColumnDefinition {
                         name: "error_params".to_string(),
                         data_type: "TEXT".to_string(),
+                        nullable: true,
+                        default_value: None,
+                    },
+                    // 老库靠 ALTER 追加，必须留在末尾避免重建 request_logs。
+                    ColumnDefinition {
+                        name: "cache_creation_1h_input_tokens".to_string(),
+                        data_type: "INTEGER".to_string(),
+                        nullable: false,
+                        default_value: Some("0".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "price_cache_creation_1h_per_m".to_string(),
+                        data_type: "REAL".to_string(),
                         nullable: true,
                         default_value: None,
                     },

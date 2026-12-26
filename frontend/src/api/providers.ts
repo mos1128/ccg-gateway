@@ -1,6 +1,6 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { invoke } from './tauri-bridge'
-import type { ModelPriceCatalogEntry, PriceSyncState, Provider, ProviderCreate, ProviderHealthEvent, ProviderModelsResponse, ProviderProfileItem, ProviderUpdate, TestProviderResult } from '@/types/models'
+import type { ModelPriceCatalogEntry, ModelPriceOverride, ModelPriceOverrideInput, PriceSyncState, Provider, ProviderCreate, ProviderHealthEvent, ProviderModelsResponse, ProviderProfileItem, ProviderUpdate, TestProviderResult } from '@/types/models'
 
 export const providersApi = {
   listProfiles: async (cliType: string): Promise<{ data: ProviderProfileItem[] }> => {
@@ -77,6 +77,18 @@ export const providersApi = {
   syncPrices: async (): Promise<{ data: PriceSyncState }> => {
     const data = await invoke<PriceSyncState>('sync_model_prices')
     return { data }
+  },
+  getPriceOverrides: async (): Promise<{ data: ModelPriceOverride[] }> => {
+    const data = await invoke<ModelPriceOverride[]>('get_model_price_overrides')
+    return { data }
+  },
+  savePriceOverride: async (input: ModelPriceOverrideInput): Promise<{ data: ModelPriceOverride }> => {
+    const data = await invoke<ModelPriceOverride>('save_model_price_override', { input })
+    return { data }
+  },
+  deletePriceOverride: async (id: number) => {
+    await invoke('delete_model_price_override', { id })
+    return { data: null }
   },
   startTestModels: async (modelName: string, providerIds: number[], testText: string) => {
     await invoke('test_provider_models', {
