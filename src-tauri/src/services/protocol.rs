@@ -31,7 +31,7 @@ pub fn matches_request(protocol: Protocol, method: &Method, path_and_query: &str
             static GEMINI_PATH: OnceLock<Regex> = OnceLock::new();
             GEMINI_PATH
                 .get_or_init(|| {
-                    Regex::new(r"^/(?:v1(?:beta)?/)?models/[^/:]+:(?:stream)?generateContent$")
+                    Regex::new(r"^/(?:v1(?:beta)?/)?models/[^/:]+:(?:generateContent|streamGenerateContent)$")
                         .expect("valid Gemini protocol path")
                 })
                 .is_match(path)
@@ -79,4 +79,47 @@ pub fn detect_protocol(
         selected,
         matched_protocols,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_gemini_generate_and_stream_paths_case_sensitively() {
+        for path in [
+            "/v1beta/models/gemini-2.5-pro:generateContent",
+            "/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+            "/v1/models/gemini-2.5-pro:streamGenerateContent",
+            "/models/gemini-2.5-pro:streamGenerateContent",
+        ] {
+            assert!(
+                matches_request(Protocol::GeminiGenerateContent, &Method::POST, path),
+                "expected POST {} to match GeminiGenerateContent",
+                path
+            );
+        }
+
+        for (method, path) in [
+            (
+                Method::GET,
+                "/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+            ),
+            (
+                Method::POST,
+                "/v1beta/models/gemini-2.5-pro:countTokens",
+            ),
+            (
+                Method::POST,
+                "/v1beta/models/gemini-2.5-pro:streamgenerateContent",
+            ),
+        ] {
+            assert!(
+                !matches_request(Protocol::GeminiGenerateContent, &method, path),
+                "expected {} {} NOT to match GeminiGenerateContent",
+                method,
+                path
+            );
+        }
+    }
 }

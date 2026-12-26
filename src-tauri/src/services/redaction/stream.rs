@@ -169,8 +169,7 @@ impl StreamDecoder {
                 }
             },
             StreamDecoderInner::Brotli(mut dec) => {
-                dec.flush()?;
-                drop(dec);
+                dec.close()?;
             }
             StreamDecoderInner::Zstd(mut dec) => {
                 dec.flush()?;
@@ -660,10 +659,11 @@ impl SseUnmasker {
                 if let Some(content) = delta.get("content").and_then(Value::as_str) {
                     let orig = content.to_string();
                     let resolver = self.resolver.clone();
-                    let emitted = self
-                        .slot_mut(choice_idx, 0, BufferKind::Text)
-                        .buf
-                        .push(&orig, &resolver);
+                    let slot = self.slot_mut(choice_idx, 0, BufferKind::Text);
+                    let mut emitted = slot.buf.push(&orig, &resolver);
+                    if finish_present {
+                        emitted.push_str(&slot.buf.flush(&resolver));
+                    }
                     if emitted != orig {
                         modified = true;
                         delta.insert("content".to_string(), Value::String(emitted.clone()));
@@ -694,10 +694,11 @@ impl SseUnmasker {
                             .map(str::to_string)
                         {
                             let resolver = self.resolver.clone();
-                            let emitted = self
-                                .slot_mut(choice_idx, tool_idx, BufferKind::JsonArg)
-                                .buf
-                                .push(&orig, &resolver);
+                            let slot = self.slot_mut(choice_idx, tool_idx, BufferKind::JsonArg);
+                            let mut emitted = slot.buf.push(&orig, &resolver);
+                            if finish_present {
+                                emitted.push_str(&slot.buf.flush(&resolver));
+                            }
                             if emitted != orig {
                                 modified = true;
                                 if let Some(func) =

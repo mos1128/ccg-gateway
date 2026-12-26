@@ -463,30 +463,29 @@ pub fn is_active_for_provider(global_enabled: bool, provider_mode: &str) -> bool
     }
 }
 
-/// 响应还原器：基于 Aho-Corasick 最长匹配一次扫描还原所有占位符。
-pub struct UnmaskResolver {
+struct AcMatcher {
     ac: AhoCorasick,
     originals: Vec<String>,
     keys: Vec<String>,
     max_key_len: usize,
 }
 
-impl UnmaskResolver {
-    pub fn from_map(map: &RedactionMap) -> Option<Self> {
-        if map.is_empty() {
+impl AcMatcher {
+    fn build(pairs: Vec<(String, String)>) -> Option<Self> {
+        if pairs.is_empty() {
             return None;
         }
-        let mut keys = Vec::with_capacity(map.len());
-        let mut originals = Vec::with_capacity(map.len());
+        let mut keys = Vec::with_capacity(pairs.len());
+        let mut originals = Vec::with_capacity(pairs.len());
         let mut max_key_len = 0usize;
 
-        for (placeholder, original) in map {
-            if placeholder.is_empty() || placeholder == original {
+        for (key, original) in pairs {
+            if key.is_empty() || key == original {
                 continue;
             }
-            max_key_len = max_key_len.max(placeholder.len());
-            keys.push(placeholder.clone());
-            originals.push(original.clone());
+            max_key_len = max_key_len.max(key.len());
+            keys.push(key);
+            originals.push(original);
         }
         if keys.is_empty() {
             return None;
@@ -505,7 +504,7 @@ impl UnmaskResolver {
         })
     }
 
-    pub fn replace_complete(&self, input: &str, escape_json_inner: bool) -> (String, bool) {
+    fn replace_complete(&self, input: &str, escape_output: bool) -> (String, bool) {
         if input.is_empty() {
             return (String::new(), false);
         }
@@ -514,7 +513,7 @@ impl UnmaskResolver {
         self.ac.replace_all_with(input, &mut output, |mat, _, dst| {
             let idx = mat.pattern().as_usize();
             let original = &self.originals[idx];
-            if escape_json_inner {
+            if escape_output {
                 dst.push_str(&json_escape_inner(original));
             } else {
                 dst.push_str(original);
@@ -530,7 +529,7 @@ impl UnmaskResolver {
     /// 与整段 `LeftmostLongest` 严格等价：只有当匹配起点落在 `hold_start` 之前时才提交，
     /// 否则在 `hold_start` 处停下并把可能继续变长或形成更靠左匹配的尾巴留在 `buf` 中。
     /// 所有索引均作用于未转义的原始 `buf`，已还原明文仅写入返回值，绝不回灌 `buf`。
-    pub fn push_streaming(&self, buf: &mut String, escape_json_inner: bool) -> String {
+    fn push_streaming(&self, buf: &mut String, escape_output: bool) -> String {
         if buf.is_empty() {
             return String::new();
         }
@@ -555,7 +554,7 @@ impl UnmaskResolver {
             }
             output.push_str(&buf[cursor..mat.start()]);
             let original = &self.originals[mat.pattern().as_usize()];
-            if escape_json_inner {
+            if escape_output {
                 output.push_str(&json_escape_inner(original));
             } else {
                 output.push_str(original);
@@ -579,7 +578,7 @@ impl UnmaskResolver {
     }
 
     /// 返回 `text` 末尾最长可能是某个占位符真前缀的字节数（按 UTF-8 字符边界对齐）。
-    pub fn longest_prefix_suffix_len(&self, text: &str) -> usize {
+    fn longest_prefix_suffix_len(&self, text: &str) -> usize {
         if text.is_empty() || self.max_key_len <= 1 {
             return 0;
         }
@@ -598,6 +597,65 @@ impl UnmaskResolver {
             }
         }
         0
+    }
+}
+
+/// 响应还原器：基于 Aho-Corasick 最长匹配一次扫描还原所有占位符。
+/// 当存在含 `\n` / `\` / `"` 等 JSON 需转义字符的占位符 Key 时，额外构建全量转义匹配器
+/// 以覆盖流式工具参数 JSON 片段与非结构化参数兜底还原。
+pub struct UnmaskResolver {
+    plain: AcMatcher,
+    escaped: Option<AcMatcher>,
+}
+
+impl UnmaskResolver {
+    pub fn from_map(map: &RedactionMap) -> Option<Self> {
+        if map.is_empty() {
+            return None;
+        }
+        let pairs: Vec<(String, String)> = map
+            .iter()
+            .filter(|(k, v)| !k.is_empty() && k.as_str() != v.as_str())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let plain = AcMatcher::build(pairs)?;
+        let needs_escaped = plain.keys.iter().any(|k| json_escape_inner(k) != *k);
+        let escaped = needs_escaped.then(|| {
+            let escaped_pairs = plain
+                .keys
+                .iter()
+                .zip(plain.originals.iter())
+                .map(|(k, v)| (json_escape_inner(k), json_escape_inner(v)))
+                .collect();
+            AcMatcher::build(escaped_pairs)
+        }).flatten();
+
+        Some(Self { plain, escaped })
+    }
+
+    pub fn replace_complete(&self, input: &str, escape_json_inner: bool) -> (String, bool) {
+        if escape_json_inner {
+            if let Some(ref esc) = self.escaped {
+                return esc.replace_complete(input, false);
+            }
+            return self.plain.replace_complete(input, true);
+        }
+        self.plain.replace_complete(input, false)
+    }
+
+    pub fn push_streaming(&self, buf: &mut String, escape_json_inner: bool) -> String {
+        if escape_json_inner {
+            if let Some(ref esc) = self.escaped {
+                return esc.push_streaming(buf, false);
+            }
+            return self.plain.push_streaming(buf, true);
+        }
+        self.plain.push_streaming(buf, false)
+    }
+
+    /// 返回 `text` 末尾最长可能是某个占位符真前缀的字节数（按 UTF-8 字符边界对齐）。
+    pub fn longest_prefix_suffix_len(&self, text: &str) -> usize {
+        self.plain.longest_prefix_suffix_len(text)
     }
 }
 

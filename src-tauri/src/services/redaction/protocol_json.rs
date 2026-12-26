@@ -426,12 +426,16 @@ fn unmask_responses_item(item: &mut Value, resolver: &UnmaskResolver) -> bool {
     let mut changed = false;
     match item_type {
         "message" => {
-            if let Some(parts) = item.get_mut("content").and_then(Value::as_array_mut) {
-                for part in parts {
-                    let pt = part.get("type").and_then(Value::as_str).unwrap_or("");
-                    if matches!(pt, "output_text" | "text") {
-                        if let Some(text) = part.get_mut("text") {
-                            changed |= unmask_string_value(text, resolver);
+            if let Some(content) = item.get_mut("content") {
+                if content.is_string() {
+                    changed |= unmask_string_value(content, resolver);
+                } else if let Some(parts) = content.as_array_mut() {
+                    for part in parts {
+                        let pt = part.get("type").and_then(Value::as_str).unwrap_or("");
+                        if matches!(pt, "output_text" | "text" | "input_text") {
+                            if let Some(text) = part.get_mut("text") {
+                                changed |= unmask_string_value(text, resolver);
+                            }
                         }
                     }
                 }
@@ -445,6 +449,22 @@ fn unmask_responses_item(item: &mut Value, resolver: &UnmaskResolver) -> bool {
         "custom_tool_call" => {
             if let Some(input_val) = item.get_mut("input") {
                 changed |= unmask_string_value(input_val, resolver);
+            }
+        }
+        "function_call_output" | "custom_tool_call_output" => {
+            if let Some(output) = item.get_mut("output") {
+                if output.is_string() {
+                    changed |= unmask_string_value(output, resolver);
+                } else if let Some(parts) = output.as_array_mut() {
+                    for part in parts {
+                        let pt = part.get("type").and_then(Value::as_str).unwrap_or("");
+                        if matches!(pt, "text" | "input_text" | "output_text" | "") {
+                            if let Some(text) = part.get_mut("text") {
+                                changed |= unmask_string_value(text, resolver);
+                            }
+                        }
+                    }
+                }
             }
         }
         _ => {}

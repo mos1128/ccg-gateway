@@ -829,9 +829,19 @@ async fn handle_passthrough_request(
         Err(resp) => return Ok(resp),
     };
 
-    // 对 count_tokens 等带消息体的辅助端点同步脱敏，避免泄露敏感文本。
-    let path_lower = full_path.to_ascii_lowercase();
-    if path_lower.contains("count_tokens") || path_lower.contains("counttokens") {
+    // 对所有非 multipart/二进制的 POST JSON 透传请求统一脱敏，覆盖 /v1/responses/input_tokens、
+    // /v1/responses/compact 等辅助端点；mask_request_json 只改已知业务字段，无关端点零改动。
+    let is_json_post = *method == axum::http::Method::POST
+        && !body_bytes.is_empty()
+        && headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|ct| {
+                let lower = ct.to_ascii_lowercase();
+                !lower.contains("multipart/") && !lower.contains("octet-stream")
+            })
+            .unwrap_or(true);
+    let unmask_resolver = if is_json_post {
         let engine = state.redaction.snapshot();
         if engine.is_active_for_provider(&provider.redaction_mode) && engine.has_active_rules() {
             let mut map = redaction::RedactionMap::new();
@@ -840,10 +850,28 @@ async fn handle_passthrough_request(
                     if let Ok(serialized) = serde_json::to_vec(&parsed) {
                         body_bytes = serialized;
                     }
+                    state.redaction.record_recent(&map);
                 }
             }
+            let resolver = state.redaction.build_unmask_resolver(&map);
+            if resolver.is_some() {
+                if let Some(filtered) = headers
+                    .get(axum::http::header::ACCEPT_ENCODING)
+                    .and_then(|v| v.to_str().ok())
+                    .map(redaction::filter_supported_accept_encoding)
+                {
+                    if let Ok(val) = HeaderValue::from_str(&filtered) {
+                        headers.insert(axum::http::header::ACCEPT_ENCODING, val);
+                    }
+                }
+            }
+            resolver
+        } else {
+            None
         }
-    }
+    } else {
+        None
+    };
 
     crate::services::proxy::normalize_anthropic_auth_headers(&mut headers, upstream_protocol);
     let upstream_url = crate::services::proxy::join_upstream_url(&provider.base_url, full_path);
@@ -953,8 +981,31 @@ async fn handle_passthrough_request(
         .await;
     }
 
-    let builder = copy_response_headers(Response::builder().status(status), &resp_headers);
-    Ok(builder.body(Body::from(body_bytes)).unwrap_or_else(|_| {
+    let mut final_body = body_bytes;
+    let mut strip_content_encoding = false;
+    if status.is_success() {
+        if let Some(ref resolver) = unmask_resolver {
+            let content_encoding = resp_headers
+                .get("content-encoding")
+                .and_then(|v| v.to_str().ok());
+            let decompressed = maybe_decompress(&final_body, content_encoding);
+            if let Ok(mut parsed) = serde_json::from_slice::<Value>(&decompressed) {
+                if redaction::unmask_response_json(upstream_protocol, &mut parsed, resolver) {
+                    if let Ok(serialized) = serde_json::to_vec(&parsed) {
+                        final_body = Bytes::from(serialized);
+                        strip_content_encoding = has_body_encoding(content_encoding);
+                    }
+                }
+            }
+        }
+    }
+
+    let builder = copy_response_headers_filtered(
+        Response::builder().status(status),
+        &resp_headers,
+        strip_content_encoding,
+    );
+    Ok(builder.body(Body::from(final_body)).unwrap_or_else(|_| {
         json_error_response(
             StatusCode::BAD_GATEWAY,
             "passthrough_failed",
@@ -1198,41 +1249,57 @@ enum StreamPrefixState {
 
 fn inspect_stream_prefix(
     protocol: Protocol,
-    prefix: &mut Vec<u8>,
+    prefix: &[u8],
     end_of_stream: bool,
     hinted_kind: Option<StreamResponseKind>,
 ) -> StreamPrefixState {
-    while let Some((event_len, delimiter_len)) = find_sse_boundary(prefix) {
-        let event: Vec<u8> = prefix.drain(..event_len + delimiter_len).collect();
-        let event = &event[..event_len];
+    // 使用只读游标扫描，避免反复调用时 drain 丢失前序帧状态或错标 `: PING\n\n{json}`。
+    let mut cursor = 0usize;
+    let mut saw_sse_data = false;
+    let mut saw_sse_meta = false;
+
+    while let Some((event_len, delimiter_len)) = find_sse_boundary(&prefix[cursor..]) {
+        let event = &prefix[cursor..cursor + event_len];
+        cursor += event_len + delimiter_len;
         if event.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
         if let Some(error) = stream_event_error(protocol, event) {
             return StreamPrefixState::Error(error);
         }
-        if stream_event_has_data(event) || looks_like_sse(event) {
-            return StreamPrefixState::Ready(StreamResponseKind::Sse);
+        if stream_event_has_data(event) {
+            saw_sse_data = true;
+        } else if looks_like_sse(event) {
+            saw_sse_meta = true;
         }
     }
 
-    let trimmed = prefix
+    let rest = &prefix[cursor..];
+    let trim_start = rest
         .iter()
-        .copied()
-        .skip_while(u8::is_ascii_whitespace)
-        .collect::<Vec<_>>();
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(rest.len());
+    let trimmed = &rest[trim_start..];
     if trimmed.is_empty() {
-        return StreamPrefixState::NeedMore;
+        return if saw_sse_data || (saw_sse_meta && !end_of_stream) {
+            StreamPrefixState::Ready(StreamResponseKind::Sse)
+        } else {
+            StreamPrefixState::NeedMore
+        };
     }
 
     // Some upstreams return a JSON error despite accepting a streaming request.
     // Detect complete JSON without waiting for an SSE delimiter.
-    if !looks_like_sse(&trimmed) {
-        if let Ok(value) = serde_json::from_slice::<Value>(&trimmed) {
+    if !looks_like_sse(trimmed) {
+        if let Ok(value) = serde_json::from_slice::<Value>(trimmed) {
             if let Some(error) = json_stream_error(protocol, None, &value) {
                 return StreamPrefixState::Error(error);
             }
-            return StreamPrefixState::Ready(StreamResponseKind::Json);
+            return StreamPrefixState::Ready(if saw_sse_data || saw_sse_meta {
+                StreamResponseKind::Sse
+            } else {
+                StreamResponseKind::Json
+            });
         }
         // Gemini 不带 ?alt=sse 时返回流式 JSON 数组，闭合 `]` 直到流结束才会到达。
         if protocol == Protocol::GeminiGenerateContent
@@ -1245,32 +1312,43 @@ fn inspect_stream_prefix(
         }
     }
 
-    if is_sse_comment_only_with_newline(&trimmed) {
-        return StreamPrefixState::Ready(StreamResponseKind::Sse);
+    if is_sse_comment_only_with_newline(trimmed) {
+        return if saw_sse_data || !end_of_stream {
+            StreamPrefixState::Ready(StreamResponseKind::Sse)
+        } else {
+            StreamPrefixState::NeedMore
+        };
     }
 
-    if looks_like_sse(&trimmed) {
+    if looks_like_sse(trimmed) {
         if end_of_stream {
-            if let Some(error) = stream_event_error(protocol, &trimmed) {
+            if let Some(error) = stream_event_error(protocol, trimmed) {
                 return StreamPrefixState::Error(error);
             }
-            if stream_event_has_data(&trimmed) {
+            if saw_sse_data || stream_event_has_data(trimmed) {
                 return StreamPrefixState::Ready(StreamResponseKind::Sse);
             }
         } else {
-            let data = extract_sse_data(&trimmed);
+            let data = extract_sse_data(trimmed);
             let data_trimmed = data.trim();
             if !data_trimmed.is_empty()
                 && (data_trimmed == "[DONE]"
                     || serde_json::from_str::<Value>(data_trimmed).is_ok())
             {
-                if let Some(error) = stream_event_error(protocol, &trimmed) {
+                if let Some(error) = stream_event_error(protocol, trimmed) {
                     return StreamPrefixState::Error(error);
                 }
                 return StreamPrefixState::Ready(StreamResponseKind::Sse);
             }
+            if saw_sse_data {
+                return StreamPrefixState::Ready(StreamResponseKind::Sse);
+            }
         }
         return StreamPrefixState::NeedMore;
+    }
+
+    if saw_sse_data {
+        return StreamPrefixState::Ready(StreamResponseKind::Sse);
     }
 
     if end_of_stream && hinted_kind == Some(StreamResponseKind::Json) {
@@ -1417,6 +1495,11 @@ fn json_stream_error(
     event_name: Option<&str>,
     value: &Value,
 ) -> Option<String> {
+    if let Some(items) = value.as_array() {
+        return items
+            .iter()
+            .find_map(|item| json_stream_error(protocol, event_name, item));
+    }
     let explicit_event_error = event_name.is_some_and(is_error_event_name);
     let value_type = value
         .get("type")
@@ -1518,22 +1601,55 @@ fn stream_error_event(protocol: Protocol) -> Bytes {
 }
 
 fn stream_error_event_with_message(protocol: Protocol, message: &str) -> Bytes {
-    let payload = serde_json::json!({
-        "type": "error",
-        "error": {
-            "type": "upstream_stream_error",
-            "message": message,
-        }
-    });
     let body = match protocol {
-        Protocol::AnthropicMessages | Protocol::OpenaiResponses => {
+        Protocol::AnthropicMessages => {
+            let payload = serde_json::json!({
+                "type": "error",
+                "error": {
+                    "type": "upstream_stream_error",
+                    "message": message,
+                }
+            });
+            format!("event: error\ndata: {}\n\n", payload)
+        }
+        Protocol::OpenaiResponses => {
+            let payload = serde_json::json!({
+                "type": "error",
+                "code": "upstream_stream_error",
+                "message": message,
+                "param": serde_json::Value::Null,
+                "error": {
+                    "type": "upstream_stream_error",
+                    "code": "upstream_stream_error",
+                    "message": message,
+                }
+            });
             format!("event: error\ndata: {}\n\n", payload)
         }
         Protocol::OpenaiChat | Protocol::GeminiGenerateContent => {
+            let payload = serde_json::json!({
+                "type": "error",
+                "error": {
+                    "type": "upstream_stream_error",
+                    "message": message,
+                }
+            });
             format!("data: {}\n\n", payload)
         }
     };
     Bytes::from(body)
+}
+
+/// 若缓冲区头部是一整行空行或 SSE 注释行（以 `\n` 结尾），返回该行含换行符的字节长度。
+fn leading_sse_comment_or_blank_line(buffer: &[u8]) -> Option<usize> {
+    let nl = buffer.iter().position(|&b| b == b'\n')?;
+    let line = buffer[..nl].strip_suffix(b"\r").unwrap_or(&buffer[..nl]);
+    let start = line
+        .iter()
+        .position(|b| !matches!(*b, b' ' | b'\t'))
+        .unwrap_or(line.len());
+    let trimmed = &line[start..];
+    (trimmed.is_empty() || trimmed.starts_with(b":")).then_some(nl + 1)
 }
 
 /// Drain complete SSE events from a rolling buffer. Incomplete events stay in
@@ -1551,8 +1667,8 @@ fn drain_sse_events(
         let event_end = event_len + delimiter_len;
         let event: Vec<u8> = buffer.drain(..event_end).collect();
         if let Some(message) = stream_event_error(protocol, &event[..event_len]) {
-            error_message = Some(message.clone());
-            output.extend_from_slice(&stream_error_event_with_message(protocol, &message));
+            error_message = Some(message);
+            output.extend_from_slice(&event);
             buffer.clear();
             break;
         }
@@ -1560,6 +1676,14 @@ fn drain_sse_events(
             output.extend_from_slice(&unmasker.process_event(&event));
         } else {
             output.extend_from_slice(&event);
+        }
+    }
+
+    // 双换行循环结束后再剥离单换行保活注释/空行，避免破坏 `: ping1\n\n` + `: ping2\n`。
+    if error_message.is_none() {
+        while let Some(line_len) = leading_sse_comment_or_blank_line(buffer) {
+            let line: Vec<u8> = buffer.drain(..line_len).collect();
+            output.extend_from_slice(&line);
         }
     }
 
@@ -1666,10 +1790,10 @@ where
                 return Err(StreamStartFailure::Body(error.to_string()));
             }
             Ok(None) => {
-                return match inspect_stream_prefix(protocol, &mut prefix, true, hinted_kind) {
+                return match inspect_stream_prefix(protocol, &prefix, true, hinted_kind) {
                     StreamPrefixState::Ready(kind) => Ok(StreamPrefix { chunks, kind }),
                     StreamPrefixState::Error(error) => Err(StreamStartFailure::Protocol(error)),
-                    StreamPrefixState::NeedMore if prefix.is_empty() => {
+                    StreamPrefixState::NeedMore if prefix.iter().all(u8::is_ascii_whitespace) => {
                         Err(StreamStartFailure::Empty)
                     }
                     StreamPrefixState::NeedMore => Err(StreamStartFailure::Protocol(crate::tr!(
@@ -1692,7 +1816,7 @@ where
             });
         }
 
-        match inspect_stream_prefix(protocol, &mut prefix, false, hinted_kind) {
+        match inspect_stream_prefix(protocol, &prefix, false, hinted_kind) {
             StreamPrefixState::Ready(kind) => return Ok(StreamPrefix { chunks, kind }),
             StreamPrefixState::Error(error) => return Err(StreamStartFailure::Protocol(error)),
             StreamPrefixState::NeedMore => {}
@@ -1790,13 +1914,6 @@ fn serialize_reqwest_headers(headers: &reqwest::header::HeaderMap) -> String {
         })
         .collect();
     serde_json::to_string(&map).unwrap_or_default()
-}
-
-fn copy_response_headers(
-    builder: axum::http::response::Builder,
-    headers: &reqwest::header::HeaderMap,
-) -> axum::http::response::Builder {
-    copy_response_headers_filtered(builder, headers, false)
 }
 
 fn copy_response_headers_filtered(
@@ -2607,6 +2724,19 @@ async fn handle_streaming_request(
                     crate::tr!("err.proxy.stream_error", &message),
                     serde_json::json!({ "error": &message }),
                 ));
+                let mut raw = std::mem::take(&mut pending_sse);
+                ensure_sse_frame_boundary(&mut raw);
+                Bytes::from(raw)
+            } else if let Some(message) =
+                response_body_error(protocol, strip_leading_sse_comments(&pending_sse))
+            {
+                upstream_error_event = true;
+                pending_sse.clear();
+                *stream_failure_for_stream.lock().await = Some(StreamFailure::new(
+                    "stream_error",
+                    crate::tr!("err.proxy.stream_error", &message),
+                    serde_json::json!({ "error": &message }),
+                ));
                 stream_error_event_with_message(protocol, &message)
             } else {
                 let raw = std::mem::take(&mut pending_sse);
@@ -2638,22 +2768,24 @@ async fn handle_streaming_request(
             }
         }
 
-        if let Some(mut unmasker) = sse_unmasker.take() {
-            let tail = unmasker.finish();
-            if !tail.is_empty() {
-                let tail_bytes = Bytes::from(tail);
-                if !translating && !collect_raw_redacted && collected_bytes < MAX_BODY_LOG {
-                    let mut chunks = collected_chunks_for_stream.lock().await;
-                    let to_collect = tail_bytes.len().min(MAX_BODY_LOG - collected_bytes);
-                    if to_collect > 0 {
-                        chunks.push(tail_bytes.slice(..to_collect));
-                        collected_bytes += to_collect;
+        if !stream_aborted && !upstream_error_event {
+            if let Some(mut unmasker) = sse_unmasker.take() {
+                let tail = unmasker.finish();
+                if !tail.is_empty() {
+                    let tail_bytes = Bytes::from(tail);
+                    if !translating && !collect_raw_redacted && collected_bytes < MAX_BODY_LOG {
+                        let mut chunks = collected_chunks_for_stream.lock().await;
+                        let to_collect = tail_bytes.len().min(MAX_BODY_LOG - collected_bytes);
+                        if to_collect > 0 {
+                            chunks.push(tail_bytes.slice(..to_collect));
+                            collected_bytes += to_collect;
+                        }
+                        if to_collect < tail_bytes.len() {
+                            *body_truncated_flag_for_stream.lock().await = true;
+                        }
                     }
-                    if to_collect < tail_bytes.len() {
-                        *body_truncated_flag_for_stream.lock().await = true;
-                    }
+                    yield Ok::<Bytes, std::io::Error>(tail_bytes);
                 }
-                yield Ok::<Bytes, std::io::Error>(tail_bytes);
             }
         }
 
@@ -2829,7 +2961,8 @@ async fn handle_streaming_request(
             )
         };
 
-        let client_cancelled = client_disconnected && !stream_completed;
+        let stream_failure = stream_failure.lock().await.clone();
+        let client_cancelled = client_disconnected && !stream_completed && stream_failure.is_none();
         tracing::debug!(
             "[{}] Stream completion state: stream_completed={}, client_cancelled={}",
             protocol,
@@ -2851,7 +2984,6 @@ async fn handle_streaming_request(
 
         // Check idle timeout flag
         let is_idle_timeout = *idle_timeout_flag.lock().await;
-        let stream_failure = stream_failure.lock().await.clone();
         if client_cancelled {
             final_log_info.set_gateway_error(
                 "client_closed",
@@ -3572,50 +3704,175 @@ mod tests {
     #[test]
     fn inspect_stream_prefix_handles_split_errors_keepalives_and_gemini_array() {
         // 半截错误帧不能提前放行
-        let mut split_err = b"data: {\"type\":\"err".to_vec();
+        let split_err = b"data: {\"type\":\"err";
         assert!(matches!(
-            inspect_stream_prefix(Protocol::AnthropicMessages, &mut split_err, false, None),
+            inspect_stream_prefix(Protocol::AnthropicMessages, split_err, false, None),
             StreamPrefixState::NeedMore
         ));
 
         // 单换行保活注释立刻放行（C-9）
-        let mut ping = b": ping\n".to_vec();
+        let ping = b": ping\n";
         assert!(matches!(
-            inspect_stream_prefix(Protocol::OpenaiResponses, &mut ping, false, None),
+            inspect_stream_prefix(Protocol::OpenaiResponses, ping, false, None),
             StreamPrefixState::Ready(StreamResponseKind::Sse)
         ));
 
         // 保活后粘连半截错误帧不得误放行
-        let mut ping_then_split = b": ping\ndata: {\"type\":\"err".to_vec();
+        let ping_then_split = b": ping\ndata: {\"type\":\"err";
         assert!(matches!(
-            inspect_stream_prefix(Protocol::AnthropicMessages, &mut ping_then_split, false, None),
+            inspect_stream_prefix(Protocol::AnthropicMessages, ping_then_split, false, None),
+            StreamPrefixState::NeedMore
+        ));
+
+        // 双换行保活后粘连半截错误帧不得误放行
+        let double_nl_ping_then_split = b": ping\n\ndata: {\"type\":\"err";
+        assert!(matches!(
+            inspect_stream_prefix(
+                Protocol::AnthropicMessages,
+                double_nl_ping_then_split,
+                false,
+                None
+            ),
+            StreamPrefixState::NeedMore
+        ));
+
+        // 保活后紧跟同包错误帧必须在提交 200 前拦截判错
+        let ping_then_error =
+            b": ping\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"overloaded\"}}\n\n";
+        match inspect_stream_prefix(Protocol::AnthropicMessages, ping_then_error, false, None) {
+            StreamPrefixState::Error(msg) => assert!(msg.contains("overloaded")),
+            _ => panic!("expected Error for comment followed by error event"),
+        }
+
+        // Responses created 后同包紧跟 failed 必须判错
+        let created_then_failed = concat!(
+            "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n",
+            "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"message\":\"boom\"}}}\n\n"
+        );
+        match inspect_stream_prefix(
+            Protocol::OpenaiResponses,
+            created_then_failed.as_bytes(),
+            false,
+            None,
+        ) {
+            StreamPrefixState::Error(msg) => assert!(msg.contains("boom")),
+            _ => panic!("expected Error for response.created + response.failed"),
+        }
+
+        // 保活后紧跟裸 JSON 错误体必须判错
+        let ping_then_json_err = b": PING\n\n{\"error\":{\"message\":\"bad\"}}";
+        match inspect_stream_prefix(
+            Protocol::AnthropicMessages,
+            ping_then_json_err,
+            false,
+            None,
+        ) {
+            StreamPrefixState::Error(msg) => assert!(msg.contains("bad")),
+            _ => panic!("expected Error for comment followed by bare JSON error"),
+        }
+
+        // 保活后紧跟合法裸 JSON 不得错标为 StreamResponseKind::Json（chunks 仍含 `: PING\n\n`）
+        let ping_then_json_ok = b": PING\n\n{\"choices\":[]}";
+        assert!(matches!(
+            inspect_stream_prefix(Protocol::OpenaiChat, ping_then_json_ok, false, None),
+            StreamPrefixState::Ready(StreamResponseKind::Sse)
+        ));
+
+        // 完整 data 帧后粘连半截下一帧时，不丢失 saw_sse_data，仍应放行
+        let data_then_half = b"data: {\"type\":\"message_start\"}\n\ndata: {\"half";
+        assert!(matches!(
+            inspect_stream_prefix(Protocol::AnthropicMessages, data_then_half, false, None),
+            StreamPrefixState::Ready(StreamResponseKind::Sse)
+        ));
+
+        // 仅收到注释帧即 EOF 的死流不得误判 Ready
+        assert!(matches!(
+            inspect_stream_prefix(Protocol::AnthropicMessages, b": ping\n\n", true, None),
             StreamPrefixState::NeedMore
         ));
 
         // 单换行完整错误 JSON 立即判错
-        let mut single_line_err =
-            b"data: {\"type\":\"error\",\"error\":{\"message\":\"overloaded\"}}".to_vec();
-        match inspect_stream_prefix(
-            Protocol::AnthropicMessages,
-            &mut single_line_err,
-            false,
-            None,
-        ) {
+        let single_line_err = b"data: {\"type\":\"error\",\"error\":{\"message\":\"overloaded\"}}";
+        match inspect_stream_prefix(Protocol::AnthropicMessages, single_line_err, false, None) {
             StreamPrefixState::Error(msg) => assert!(msg.contains("overloaded")),
             _ => panic!("expected Error for complete error JSON"),
         }
 
+        // 数组包裹错误（Gemini REST 形状）立即判错
+        let array_err = br#"[{"error":{"code":429,"message":"quota exceeded"}}]"#;
+        match inspect_stream_prefix(
+            Protocol::GeminiGenerateContent,
+            array_err,
+            false,
+            Some(StreamResponseKind::Json),
+        ) {
+            StreamPrefixState::Error(msg) => assert!(msg.contains("quota exceeded")),
+            _ => panic!("expected Error for array-wrapped error"),
+        }
+
         // Gemini 不带 ?alt=sse 的未闭合 JSON 数组流首包放行
-        let mut gemini_array = b"[{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"".to_vec();
+        let gemini_array = b"[{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"";
         assert!(matches!(
             inspect_stream_prefix(
                 Protocol::GeminiGenerateContent,
-                &mut gemini_array,
+                gemini_array,
                 false,
                 Some(StreamResponseKind::Json)
             ),
             StreamPrefixState::Ready(StreamResponseKind::Json)
         ));
+    }
+
+    #[test]
+    fn drain_sse_events_flushes_single_line_keepalives_and_preserves_native_errors() {
+        // 单换行保活立即透出
+        let mut buf = b": ping\n".to_vec();
+        let (out, err) = drain_sse_events(&mut buf, Protocol::AnthropicMessages, None);
+        assert!(err.is_none());
+        assert_eq!(out.as_ref(), b": ping\n");
+        assert!(buf.is_empty());
+
+        // 标准双换行保活后紧接单换行保活不卡死
+        let mut buf2 = b": ping1\n\n: ping2\n".to_vec();
+        let (out2, err2) = drain_sse_events(&mut buf2, Protocol::AnthropicMessages, None);
+        assert!(err2.is_none());
+        assert_eq!(out2.as_ref(), b": ping1\n\n: ping2\n");
+        assert!(buf2.is_empty());
+
+        // 注释行后接半截错误帧：仅透出注释，半截帧留待下一包拼齐判错
+        let mut buf3 = b": ping\ndata: {\"type\":\"err".to_vec();
+        let (out3, err3) = drain_sse_events(&mut buf3, Protocol::AnthropicMessages, None);
+        assert!(err3.is_none());
+        assert_eq!(out3.as_ref(), b": ping\n");
+        assert_eq!(buf3, b"data: {\"type\":\"err");
+
+        // 原生错误帧必须原样保留（不抹掉 error.type / response.error.code）
+        let native_anth =
+            b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"busy\"}}\n\n";
+        let mut buf4 = native_anth.to_vec();
+        let (out4, err4) = drain_sse_events(&mut buf4, Protocol::AnthropicMessages, None);
+        assert_eq!(err4.as_deref(), Some("busy"));
+        assert_eq!(out4.as_ref(), native_anth);
+
+        let native_resp =
+            b"event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"too long\"}}}\n\n";
+        let mut buf5 = native_resp.to_vec();
+        let (out5, err5) = drain_sse_events(&mut buf5, Protocol::OpenaiResponses, None);
+        assert_eq!(err5.as_deref(), Some("too long"));
+        assert_eq!(out5.as_ref(), native_resp);
+    }
+
+    #[test]
+    fn stream_error_event_responses_includes_top_level_fields() {
+        let raw = stream_error_event_with_message(Protocol::OpenaiResponses, "stream broke");
+        let text = String::from_utf8(raw.to_vec()).unwrap();
+        let data = text.lines().find_map(|l| l.strip_prefix("data: ")).unwrap();
+        let json: Value = serde_json::from_str(data).unwrap();
+        assert_eq!(json["type"], "error");
+        assert_eq!(json["code"], "upstream_stream_error");
+        assert_eq!(json["message"], "stream broke");
+        assert!(json.get("param").is_some());
+        assert_eq!(json["error"]["message"], "stream broke");
     }
 
     #[test]

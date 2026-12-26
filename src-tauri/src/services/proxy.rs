@@ -335,8 +335,14 @@ pub fn parse_token_usage(data: &[u8], protocol: Protocol, usage: &mut TokenUsage
             }
         }
         Protocol::GeminiGenerateContent => {
-            // Gemini format: usageMetadata
-            if let Some(metadata) = json.get("usageMetadata") {
+            // Gemini format: usageMetadata (object or streaming JSON array)
+            if let Some(items) = json.as_array() {
+                for item in items {
+                    if let Some(metadata) = item.get("usageMetadata") {
+                        apply_gemini_usage(metadata, usage);
+                    }
+                }
+            } else if let Some(metadata) = json.get("usageMetadata") {
                 apply_gemini_usage(metadata, usage);
             }
         }
@@ -546,7 +552,7 @@ pub fn filter_headers(headers: &HeaderMap) -> reqwest::header::HeaderMap {
             {
                 if let Ok(header_value) = reqwest::header::HeaderValue::from_bytes(value.as_bytes())
                 {
-                    filtered.insert(header_name, header_value);
+                    filtered.append(header_name, header_value);
                 }
             }
         }
@@ -926,5 +932,32 @@ mod tests {
         assert!(safe
             .iter()
             .any(|(k, v)| k.eq_ignore_ascii_case("anthropic-beta") && v == "test-beta"));
+    }
+
+    #[test]
+    fn parse_token_usage_handles_gemini_array_root() {
+        let raw = br#"[
+            {"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3}},
+            {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":4,"candidatesTokenCount":7,"thoughtsTokenCount":2}}
+        ]"#;
+        let mut usage = TokenUsage::default();
+        parse_token_usage(raw, Protocol::GeminiGenerateContent, &mut usage);
+        assert_eq!(usage.input_tokens, 6);
+        assert_eq!(usage.cache_read_input_tokens, 4);
+        assert_eq!(usage.output_tokens, 9);
+    }
+
+    #[test]
+    fn filter_headers_preserves_multiple_values() {
+        let mut headers = HeaderMap::new();
+        headers.append("x-custom-tag", "alpha".parse().unwrap());
+        headers.append("x-custom-tag", "beta".parse().unwrap());
+        let filtered = filter_headers(&headers);
+        let vals: Vec<&str> = filtered
+            .get_all("x-custom-tag")
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(vals, vec!["alpha", "beta"]);
     }
 }

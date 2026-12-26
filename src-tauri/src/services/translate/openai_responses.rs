@@ -988,6 +988,9 @@ impl Decoder {
                 self.model = str_field(response, "model");
             }
         }
+        if kind == "response.failed" {
+            return self.complete(&kind, data);
+        }
         let mut events = self.start();
         match kind.as_str() {
             "response.output_item.added" => events.extend(self.item_added(data)),
@@ -1007,7 +1010,7 @@ impl Decoder {
                 events.extend(self.item_done(data));
                 events.extend(self.close(output_index(data)));
             }
-            "response.completed" | "response.incomplete" | "response.failed" => {
+            "response.completed" | "response.incomplete" => {
                 events.extend(self.complete(&kind, data))
             }
             _ => {}

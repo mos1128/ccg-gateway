@@ -282,6 +282,24 @@ fn frame_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
     })
 }
 
+/// 检查缓冲区开头是否是一整行空行或 SSE 注释行（以 `\n` 结尾），返回 `(字节长度, 是否注释行)`。
+fn leading_sse_comment_or_blank_line(buffer: &[u8]) -> Option<(usize, bool)> {
+    let nl = buffer.iter().position(|&b| b == b'\n')?;
+    let line = buffer[..nl].strip_suffix(b"\r").unwrap_or(&buffer[..nl]);
+    let start = line
+        .iter()
+        .position(|b| !matches!(*b, b' ' | b'\t'))
+        .unwrap_or(line.len());
+    let trimmed = &line[start..];
+    if trimmed.is_empty() {
+        Some((nl + 1, false))
+    } else if trimmed.starts_with(b":") {
+        Some((nl + 1, true))
+    } else {
+        None
+    }
+}
+
 /// 取出一帧里的 event 名与拼好的 data。注释行（以 `:` 开头）自然被跳过。
 fn decode_frame(block: &str) -> (String, String) {
     let mut event = String::new();
@@ -341,6 +359,17 @@ impl StreamTranslator {
             let block = String::from_utf8_lossy(&self.buffer[..end]).into_owned();
             self.buffer.drain(..next);
             out.push_str(&self.handle(&block));
+        }
+        if !self.done {
+            let mut saw_comment = false;
+            while let Some((line_len, is_comment)) = leading_sse_comment_or_blank_line(&self.buffer)
+            {
+                self.buffer.drain(..line_len);
+                saw_comment |= is_comment;
+            }
+            if saw_comment && out.is_empty() {
+                out.push_str(&self.keepalive());
+            }
         }
         if self.buffer.len() > MAX_BUFFER_BYTES {
             self.buffer.clear();
@@ -921,5 +950,43 @@ mod tests {
         let tail = translator.finish();
         assert!(tail.contains("error"), "没有内容块就得发错误");
         assert!(!tail.contains("message_stop"), "不能发正常结尾");
+    }
+
+    #[test]
+    fn single_newline_keepalive_emits_immediately_without_double_emit() {
+        let mut translator =
+            StreamTranslator::new(RESPONSES, ANTHROPIC, "7", &ToolShapes::new()).unwrap();
+        let first = translator.push(b": ping\n");
+        assert!(
+            first.starts_with(':'),
+            "单换行保活注释必须立即转出，避免网关空闲超时误熔断"
+        );
+        // 紧接着补来空行形成双换行分隔时，不应再重复吐出保活帧
+        let second = translator.push(b"\n");
+        assert!(second.is_empty(), "空行不应重复触发保活: {:?}", second);
+        // 再来一条单换行保活仍能立即吐出
+        let third = translator.push(b": ping2\n");
+        assert!(third.starts_with(':'));
+    }
+
+    #[test]
+    fn responses_first_frame_failed_emits_error_without_start() {
+        let mut translator =
+            StreamTranslator::new(RESPONSES, ANTHROPIC, "7", &ToolShapes::new()).unwrap();
+        let out = translator.push(
+            concat!(
+                "event: response.failed\n",
+                r#"data: {"type":"response.failed","response":{"id":"resp_1","model":"gpt-5","status":"failed","error":{"message":"rate limited"}}}"#,
+                "\n\n",
+            )
+            .as_bytes(),
+        );
+        assert!(out.contains("event: error"), "首帧 failed 应直接转为 error: {}", out);
+        assert!(out.contains("rate limited"));
+        assert!(
+            !out.contains("message_start"),
+            "首帧 failed 不得前置输出 message_start: {}",
+            out
+        );
     }
 }

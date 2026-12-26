@@ -801,3 +801,233 @@ fn gemini_stream_suppresses_empty_parts_and_unmasks_array_response() {
     assert_eq!(arr[0]["candidates"][0]["content"]["parts"][0]["text"], "a real-val");
     assert_eq!(arr[1]["candidates"][0]["content"]["parts"][0]["text"], "b real-val");
 }
+
+#[test]
+fn streaming_tool_json_unmasks_escaped_keys_pem_and_windows_paths() {
+    let pem_placeholder = "-----BEGIN PRIVATE KEY-----\nCCGMASK_PRIVKEY_DEADBEEF\n-----END PRIVATE KEY-----";
+    let pem_real = "-----BEGIN PRIVATE KEY-----\nREALKEYDATA\n-----END PRIVATE KEY-----";
+    let mut map = RedactionMap::new();
+    map.insert(pem_placeholder.to_string(), pem_real.to_string());
+    map.insert(r"C:\Users\dev".to_string(), r"C:\Users\mos".to_string());
+    map.insert(
+        "sk-ant-ccgmask-11112222".to_string(),
+        "sk-ant-api03-realsecret0000".to_string(),
+    );
+    let resolver = Arc::new(UnmaskResolver::from_map(&map).unwrap());
+
+    // 模拟 Anthropic input_json_delta 逐片拆碎（包含 \n、\\ 和普通无转义 key 混用）
+    let full_args = serde_json::to_string(&json!({
+        "pem": pem_placeholder,
+        "path": r"C:\Users\dev\main.rs",
+        "key": "sk-ant-ccgmask-11112222"
+    }))
+    .unwrap();
+    let mut unmasker = SseUnmasker::new(Protocol::AnthropicMessages, resolver.clone());
+    let mut raw_out = Vec::new();
+    for piece in full_args.as_bytes().chunks(7) {
+        let s = std::str::from_utf8(piece).unwrap();
+        let ev = json!({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": { "type": "input_json_delta", "partial_json": s }
+        });
+        let raw = format!("event: content_block_delta\ndata: {}\n\n", ev);
+        raw_out.extend_from_slice(&unmasker.process_event(raw.as_bytes()));
+    }
+    raw_out.extend_from_slice(&unmasker.process_event(
+        b"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+    ));
+    let mut json_acc = String::new();
+    for block in String::from_utf8(raw_out).unwrap().split("\n\n") {
+        if let Some(data) = block.lines().find_map(|l| l.strip_prefix("data: ")) {
+            if let Ok(v) = serde_json::from_str::<Value>(data) {
+                if v["delta"]["type"] == "input_json_delta" {
+                    json_acc.push_str(v["delta"]["partial_json"].as_str().unwrap());
+                }
+            }
+        }
+    }
+    let parsed: Value = serde_json::from_str(&json_acc).unwrap();
+    assert_eq!(parsed["pem"], pem_real);
+    assert_eq!(parsed["path"], r"C:\Users\mos\main.rs");
+    assert_eq!(parsed["key"], "sk-ant-api03-realsecret0000");
+
+    // 同步验证非合法 JSON 字符串回退分支（unmask_json_arguments_string）
+    let mut broken_arg = Value::String(format!(r#"{{"pem":"{}"#, super::engine::json_escape_inner(pem_placeholder)));
+    assert!(super::protocol_json::unmask_json_arguments_string(&mut broken_arg, &resolver));
+    assert!(broken_arg.as_str().unwrap().contains("REALKEYDATA"));
+
+    // 验证 OpenAI Chat 与 OpenAI Responses 流式工具参数同样完整还原
+    let mut chat_unmasker = SseUnmasker::new(Protocol::OpenaiChat, resolver.clone());
+    let chat_ev = format!(
+        "data: {}\n\n",
+        json!({
+            "choices": [{
+                "index": 0,
+                "delta": { "tool_calls": [{ "index": 0, "function": { "arguments": full_args } }] },
+                "finish_reason": "tool_calls"
+            }]
+        })
+    );
+    let chat_out = String::from_utf8(chat_unmasker.process_event(chat_ev.as_bytes())).unwrap();
+    let chat_data = chat_out.lines().find_map(|l| l.strip_prefix("data: ")).unwrap();
+    let chat_val: Value = serde_json::from_str(chat_data).unwrap();
+    let chat_args: Value = serde_json::from_str(
+        chat_val["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(chat_args["pem"], pem_real);
+    assert_eq!(chat_args["path"], r"C:\Users\mos\main.rs");
+    assert_eq!(chat_args["key"], "sk-ant-api03-realsecret0000");
+
+    let mut resp_unmasker = SseUnmasker::new(Protocol::OpenaiResponses, resolver);
+    let half = full_args.len() / 2;
+    let r1 = format!(
+        "event: response.function_call_arguments.delta\ndata: {}\n\n",
+        json!({ "type": "response.function_call_arguments.delta", "output_index": 0, "delta": &full_args[..half] })
+    );
+    let r2 = format!(
+        "event: response.function_call_arguments.delta\ndata: {}\n\n",
+        json!({ "type": "response.function_call_arguments.delta", "output_index": 0, "delta": &full_args[half..] })
+    );
+    let r3 = "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"output_index\":0,\"arguments\":\"\"}\n\n";
+    let mut r_out = Vec::new();
+    r_out.extend_from_slice(&resp_unmasker.process_event(r1.as_bytes()));
+    r_out.extend_from_slice(&resp_unmasker.process_event(r2.as_bytes()));
+    r_out.extend_from_slice(&resp_unmasker.process_event(r3.as_bytes()));
+    let mut resp_acc = String::new();
+    for block in String::from_utf8(r_out).unwrap().split("\n\n") {
+        if let Some(data) = block.lines().find_map(|l| l.strip_prefix("data: ")) {
+            if let Ok(v) = serde_json::from_str::<Value>(data) {
+                if v["type"] == "response.function_call_arguments.delta" {
+                    resp_acc.push_str(v["delta"].as_str().unwrap());
+                }
+            }
+        }
+    }
+    let resp_args: Value = serde_json::from_str(&resp_acc).unwrap();
+    assert_eq!(resp_args["pem"], pem_real);
+    assert_eq!(resp_args["path"], r"C:\Users\mos\main.rs");
+    assert_eq!(resp_args["key"], "sk-ant-api03-realsecret0000");
+}
+
+#[test]
+fn openai_chat_same_chunk_finish_preserves_order_and_flushes_other_slots() {
+    let mut map = RedactionMap::new();
+    map.insert("CCGMASK_END".to_string(), "DONE_VAL".to_string());
+    let resolver = Arc::new(UnmaskResolver::from_map(&map).unwrap());
+
+    // 1. 正文与 finish_reason 同帧不得倒序
+    let mut unmasker = SseUnmasker::new(Protocol::OpenaiChat, resolver.clone());
+    let same_chunk = format!(
+        "data: {}\n\n",
+        json!({
+            "id": "chatcmpl-1",
+            "model": "gpt-5",
+            "created": 1,
+            "choices": [{ "index": 0, "delta": { "content": "hello CCG" }, "finish_reason": "stop" }]
+        })
+    );
+    let out = String::from_utf8(unmasker.process_event(same_chunk.as_bytes())).unwrap();
+    let mut acc = String::new();
+    for block in out.split("\n\n").filter(|b| !b.trim().is_empty()) {
+        let data = block.lines().find_map(|l| l.strip_prefix("data: ")).unwrap();
+        let v: Value = serde_json::from_str(data).unwrap();
+        if let Some(c) = v["choices"][0]["delta"]["content"].as_str() {
+            acc.push_str(c);
+        }
+    }
+    assert_eq!(acc, "hello CCG");
+
+    // 2. tool_idx=0 上一帧遗留尾巴 + 终结帧携带 tool_idx=1 与 finish_reason
+    let mut unmasker2 = SseUnmasker::new(Protocol::OpenaiChat, resolver);
+    let t1 = format!(
+        "data: {}\n\n",
+        json!({
+            "choices": [{
+                "index": 0,
+                "delta": { "tool_calls": [{ "index": 0, "function": { "arguments": "{\"a\":\"CCG" } }] },
+                "finish_reason": null
+            }]
+        })
+    );
+    let t2 = format!(
+        "data: {}\n\n",
+        json!({
+            "choices": [{
+                "index": 0,
+                "delta": { "tool_calls": [{ "index": 1, "function": { "arguments": "{\"b\":\"end CCG" } }] },
+                "finish_reason": "tool_calls"
+            }]
+        })
+    );
+    let mut out2 = Vec::new();
+    out2.extend_from_slice(&unmasker2.process_event(t1.as_bytes()));
+    out2.extend_from_slice(&unmasker2.process_event(t2.as_bytes()));
+    let mut arg0 = String::new();
+    let mut arg1 = String::new();
+    for block in String::from_utf8(out2).unwrap().split("\n\n").filter(|b| !b.trim().is_empty()) {
+        let data = block.lines().find_map(|l| l.strip_prefix("data: ")).unwrap();
+        let v: Value = serde_json::from_str(data).unwrap();
+        if let Some(calls) = v["choices"][0]["delta"]["tool_calls"].as_array() {
+            for tc in calls {
+                let s = tc["function"]["arguments"].as_str().unwrap_or("");
+                if tc["index"] == 0 {
+                    arg0.push_str(s);
+                } else if tc["index"] == 1 {
+                    arg1.push_str(s);
+                }
+            }
+        }
+    }
+    assert_eq!(arg0, "{\"a\":\"CCG");
+    assert_eq!(arg1, "{\"b\":\"end CCG");
+}
+
+#[test]
+fn responses_compact_unmasks_input_text_and_tool_outputs() {
+    let mut map = RedactionMap::new();
+    map.insert("CCGMASK_SEC".to_string(), "real-secret".to_string());
+    let resolver = UnmaskResolver::from_map(&map).unwrap();
+
+    let mut compact_resp = json!({
+        "output": [
+            { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "u CCGMASK_SEC" }] },
+            { "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "a CCGMASK_SEC" }] },
+            { "type": "function_call_output", "call_id": "c1", "output": "out CCGMASK_SEC" },
+            { "type": "custom_tool_call_output", "call_id": "c2", "output": [{ "type": "input_text", "text": "cout CCGMASK_SEC" }] }
+        ]
+    });
+    assert!(unmask_response_json(
+        Protocol::OpenaiResponses,
+        &mut compact_resp,
+        &resolver
+    ));
+    assert_eq!(compact_resp["output"][0]["content"][0]["text"], "u real-secret");
+    assert_eq!(compact_resp["output"][1]["content"][0]["text"], "a real-secret");
+    assert_eq!(compact_resp["output"][2]["output"], "out real-secret");
+    assert_eq!(
+        compact_resp["output"][3]["output"][0]["text"],
+        "cout real-secret"
+    );
+}
+
+#[tokio::test]
+async fn streaming_decompress_brotli_truncated_returns_error() {
+    let full = encode_brotli(&b"data: {\"text\":\"hello world brotli payload\"}\n\n".repeat(4));
+    let truncated = full[..full.len() / 2].to_vec();
+    let chunks: Vec<Result<Bytes, reqwest::Error>> = vec![Ok(Bytes::from(truncated))];
+    let (mut decoded, was_decoded) =
+        decompress_response_stream(stream::iter(chunks), Some("br")).unwrap();
+    assert!(was_decoded);
+    let mut saw_err = false;
+    while let Some(item) = decoded.next().await {
+        if item.is_err() {
+            saw_err = true;
+            break;
+        }
+    }
+    assert!(saw_err, "truncated brotli stream must report error via dec.close()");
+}
