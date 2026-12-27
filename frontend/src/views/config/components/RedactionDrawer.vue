@@ -14,12 +14,48 @@
     <div v-show="activeTab === 'builtin'" class="rd-panel">
       <div v-for="group in builtinGroups" :key="group.category" class="rd-group-card">
         <div class="rd-group-header">
-          <span class="rd-group-title">{{ group.label }}</span>
+          <div class="rd-group-title-wrap">
+            <span class="rd-group-icon" aria-hidden="true">
+              <svg v-if="group.category === 'ai_cloud'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M7 18.5h10a4.5 4.5 0 0 0 .9-8.9A6 6 0 0 0 6.3 8.2 4.2 4.2 0 0 0 7 18.5Z" fill="currentColor" fill-opacity="0.15"/>
+              </svg>
+              <svg v-else-if="group.category === 'credentials'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="8" cy="15" r="4.5" fill="currentColor" fill-opacity="0.15"/>
+                <path d="m20 4-8.5 8.5"/>
+                <path d="m16 8 2.5 2.5"/>
+              </svg>
+              <svg v-else-if="group.category === 'database'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <ellipse cx="12" cy="6" rx="8" ry="3" fill="currentColor" fill-opacity="0.16"/>
+                <path d="M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6"/>
+                <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>
+              </svg>
+              <svg v-else-if="group.category === 'config_secrets'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="5" y="11" width="14" height="10" rx="2.5" fill="currentColor" fill-opacity="0.15"/>
+                <path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>
+              </svg>
+              <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2.5 4.5 5.5v6c0 4.8 3.2 8.6 7.5 10 4.3-1.4 7.5-5.2 7.5-10v-6L12 2.5Z" fill="currentColor" fill-opacity="0.15"/>
+              </svg>
+            </span>
+            <span class="rd-group-title">{{ group.label }}</span>
+          </div>
+          <span
+            class="v2-pill mono"
+            :class="group.enabledCount > 0 ? 'v2-pill-accent' : 'v2-pill-neutral'"
+          >{{ group.enabledCount }} / {{ group.rules.length }}</span>
         </div>
         <div class="rd-group-body">
-          <div v-for="rule in group.rules" :key="rule.id" class="rd-rule-row">
+          <div
+            v-for="rule in group.rules"
+            :key="rule.id"
+            class="rd-rule-row"
+            :class="{ 'is-disabled': !rule.enabled }"
+          >
             <div class="rd-rule-info">
-              <span class="rd-rule-name">{{ builtinRuleLabel(rule) }}</span>
+              <span class="rd-rule-name-row">
+                <span class="rd-rule-dot" :class="{ 'is-on': rule.enabled }" aria-hidden="true"></span>
+                <span class="rd-rule-name">{{ builtinRuleLabel(rule) }}</span>
+              </span>
               <span class="rd-rule-meta mono">{{ formatBuiltinPreview(rule) }}</span>
             </div>
             <el-switch
@@ -34,9 +70,14 @@
 
     <!-- 自定义规则（官方凭证同款多行编辑框） -->
     <div v-show="activeTab === 'custom'" class="rd-panel">
-      <div class="v2-file-editor">
-        <div class="v2-file-editor-header">
+      <div class="v2-file-editor rd-editor-frame">
+        <div class="v2-file-editor-header rd-editor-header">
           <div class="v2-file-editor-title">
+            <span class="rd-win-dots" aria-hidden="true">
+              <span class="rd-win-dot is-r"></span>
+              <span class="rd-win-dot is-y"></span>
+              <span class="rd-win-dot is-g"></span>
+            </span>
             <svg class="file-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
               <polyline points="14 2 14 8 20 8"/>
@@ -71,6 +112,7 @@
           <V2CodeEditor
             v-model="customTextDraft"
             class="rd-code-editor"
+            language="redaction"
             :auto-pair="false"
             :placeholder="t('config.redaction.custom.placeholder')"
           />
@@ -90,9 +132,14 @@
 
     <!-- 效果测试 -->
     <div v-show="activeTab === 'test'" class="rd-panel">
-      <div class="v2-file-editor">
-        <div class="v2-file-editor-header">
+      <div class="v2-file-editor rd-editor-frame">
+        <div class="v2-file-editor-header rd-editor-header">
           <div class="v2-file-editor-title">
+            <span class="rd-win-dots" aria-hidden="true">
+              <span class="rd-win-dot is-r"></span>
+              <span class="rd-win-dot is-y"></span>
+              <span class="rd-win-dot is-g"></span>
+            </span>
             <svg class="file-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
               <polyline points="14 2 14 8 20 8"/>
@@ -121,13 +168,13 @@
 
       <template v-if="testResult">
         <div class="rd-test-grid">
-          <div class="rd-group-card rd-compact-card">
+          <div class="rd-group-card rd-compact-card rd-card-masked">
             <div class="rd-group-header">
               <span class="rd-group-title">{{ t('config.redaction.test.maskedLabel') }}</span>
             </div>
             <pre class="rd-preview-body mono">{{ testResult.masked_text }}</pre>
           </div>
-          <div class="rd-group-card rd-compact-card">
+          <div class="rd-group-card rd-compact-card rd-card-restored">
             <div class="rd-group-header">
               <span class="rd-group-title">{{ t('config.redaction.test.restoredLabel') }}</span>
             </div>
@@ -212,11 +259,15 @@ const BUILTIN_PREVIEWS: Record<string, string> = {
 
 const builtinGroups = computed(() => {
   const builtins = props.config.rules.filter((rule) => rule.is_builtin)
-  return CATEGORY_ORDER.map((category) => ({
-    category,
-    label: t(`config.redaction.categories.${category}`),
-    rules: builtins.filter((rule) => rule.category === category),
-  })).filter((group) => group.rules.length > 0)
+  return CATEGORY_ORDER.map((category) => {
+    const rules = builtins.filter((rule) => rule.category === category)
+    return {
+      category,
+      label: t(`config.redaction.categories.${category}`),
+      rules,
+      enabledCount: rules.filter((rule) => rule.enabled).length,
+    }
+  }).filter((group) => group.rules.length > 0)
 })
 
 const customRuleCount = computed(() => props.config.rules.filter((rule) => !rule.is_builtin).length)
@@ -322,24 +373,45 @@ async function handleRunTest() {
 }
 
 .rd-group-card {
-  border: 1px solid rgba(0, 0, 0, 0.045);
-  border-radius: var(--v2-r-lg);
+  position: relative;
+  border: 1px solid rgba(15, 23, 42, 0.065);
+  border-radius: 12px;
   background: var(--v2-surface);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 4px 16px -14px rgba(15, 23, 42, 0.14);
   overflow: hidden;
 }
 html.dark .rd-group-card {
-  border-color: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.075);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
 }
 .rd-group-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 10px 16px;
-  background: var(--v2-surface-2);
+  background: var(--v2-bg-base);
   border-bottom: 1px solid var(--v2-surface-3);
 }
+html.dark .rd-group-header {
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom-color: rgba(255, 255, 255, 0.065);
+}
+.rd-group-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rd-group-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--v2-accent);
+  flex-shrink: 0;
+}
 .rd-group-title {
-  font-size: var(--v2-fs-sm);
+  font-size: 13px;
   font-weight: var(--v2-fw-semibold);
   color: var(--v2-text);
 }
@@ -354,15 +426,37 @@ html.dark .rd-group-card {
   gap: 16px;
   padding: 11px 16px;
   border-bottom: 1px solid var(--v2-surface-2);
+  transition: background-color 0.14s ease;
 }
 .rd-rule-row:last-child {
   border-bottom: none;
 }
+.rd-rule-row:hover {
+  background: var(--v2-row-hover-bg);
+}
 .rd-rule-info {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
   min-width: 0;
+}
+.rd-rule-name-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rd-rule-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--v2-surface-3);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+.rd-rule-dot.is-on {
+  background: var(--v2-success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v2-success) 16%, transparent);
 }
 .rd-rule-name {
   font-size: var(--v2-fs-sm);
@@ -370,10 +464,26 @@ html.dark .rd-group-card {
   color: var(--v2-text);
 }
 .rd-rule-meta {
+  display: inline-block;
+  width: fit-content;
+  max-width: 100%;
+  margin-left: 14px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--v2-surface-3);
+  background: var(--v2-bg-base);
   font-size: 11px;
-  color: var(--v2-text-3);
-  line-height: 1.4;
+  color: var(--v2-text-2);
+  line-height: 1.45;
   overflow-wrap: anywhere;
+  transition: opacity 0.16s ease;
+}
+html.dark .rd-rule-meta {
+  border-color: rgba(255, 255, 255, 0.06);
+}
+.rd-rule-row.is-disabled .rd-rule-meta {
+  opacity: 0.55;
+  color: var(--v2-text-3);
 }
 
 .rd-tip-code {
@@ -383,6 +493,43 @@ html.dark .rd-group-card {
   overflow-wrap: anywhere;
 }
 
+.rd-editor-frame {
+  border: 1px solid var(--v2-surface-3);
+  border-radius: 11px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+html.dark .rd-editor-frame {
+  border-color: rgba(255, 255, 255, 0.075);
+}
+.rd-editor-frame:focus-within {
+  border-color: color-mix(in srgb, var(--v2-accent) 55%, var(--v2-surface-3));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v2-accent) 10%, transparent);
+}
+.rd-editor-header {
+  background: color-mix(in srgb, var(--v2-surface-2) 60%, var(--v2-bg-base));
+}
+html.dark .rd-editor-header {
+  background: rgba(255, 255, 255, 0.028);
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+}
+.rd-win-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.rd-win-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  opacity: 0.78;
+  transition: opacity 0.18s ease;
+}
+.rd-win-dot.is-r { background: #ef4444; }
+.rd-win-dot.is-y { background: #f59e0b; }
+.rd-win-dot.is-g { background: #22c55e; }
+.rd-editor-frame:hover .rd-win-dot,
+.rd-editor-frame:focus-within .rd-win-dot { opacity: 1; }
 .rd-code-editor {
   height: min(340px, 46vh);
   resize: vertical;
@@ -404,7 +551,10 @@ html.dark .rd-group-card {
   cursor: not-allowed;
 }
 .rd-error {
-  margin-top: -6px;
+  margin-top: -4px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--v2-danger-bg);
   font-size: var(--v2-fs-xs);
   color: var(--v2-danger);
   line-height: 1.5;
@@ -423,6 +573,12 @@ html.dark .rd-group-card {
   .rd-test-grid {
     grid-template-columns: 1fr;
   }
+}
+.rd-card-masked {
+  border-top: 2px solid var(--v2-accent);
+}
+.rd-card-restored {
+  border-top: 2px solid var(--v2-success);
 }
 .rd-compact-card .rd-group-header {
   padding: 9px 14px;
@@ -446,11 +602,15 @@ html.dark .rd-group-card {
 .rd-match-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
+  gap: 10px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--v2-surface-2);
   font-size: 12px;
   flex-wrap: wrap;
+  transition: background-color 0.14s ease;
+}
+.rd-match-row:hover {
+  background: var(--v2-row-hover-bg);
 }
 .rd-match-row:last-child {
   border-bottom: none;
@@ -458,6 +618,7 @@ html.dark .rd-group-card {
 .rd-match-name {
   color: var(--v2-text-2);
   font-size: var(--v2-fs-xs);
+  font-weight: var(--v2-fw-medium);
   min-width: 110px;
 }
 .rd-arrow {

@@ -26,6 +26,7 @@ export default {
     local: 'Local Backup',
     export: 'Export',
     import: 'Import',
+    configure: 'Config',
     webdavSettings: 'WebDAV Settings',
     exportToWebdav: 'Export to WebDAV',
     importFromWebdav: 'Import from WebDAV'

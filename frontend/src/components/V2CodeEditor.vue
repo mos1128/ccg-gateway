@@ -1,27 +1,42 @@
 <template>
-  <div class="v2-code-editor">
+  <div class="v2-code-editor" :class="{ 'is-highlighted': isHighlighted }">
     <div ref="gutterRef" class="v2-code-editor-gutter" :style="{ width: gutterWidth }">
       <pre class="v2-code-editor-gutter-content">{{ gutterText }}</pre>
     </div>
-    <textarea
-      ref="textareaRef"
-      class="v2-code-editor-textarea"
-      :value="modelValue"
-      :placeholder="placeholder"
-      :disabled="disabled"
-      :readonly="readonly"
-      :rows="rows"
-      @input="handleInput"
-      @scroll="handleScroll"
-      @keydown="handleKeyDown"
-      @blur="emit('blur', $event)"
-      @focus="emit('focus', $event)"
-    ></textarea>
+    <div class="v2-code-editor-stage">
+      <pre
+        v-if="isHighlighted"
+        ref="highlightRef"
+        class="v2-code-editor-highlight"
+        aria-hidden="true"
+      ><template v-for="(lineTokens, lineIdx) in highlightedLines" :key="lineIdx"><span
+          v-for="(tok, tokIdx) in lineTokens"
+          :key="tokIdx"
+          :class="`v2-tok-${tok.type}`"
+        >{{ tok.text }}</span>{{ lineIdx < highlightedLines.length - 1 ? '\n' : '' }}</template>{{ endsWithNewline ? ' ' : '' }}</pre>
+      <textarea
+        ref="textareaRef"
+        class="v2-code-editor-textarea"
+        :class="{ 'is-highlighted': isHighlighted }"
+        :value="modelValue"
+        :placeholder="placeholder"
+        :disabled="disabled"
+        :readonly="readonly"
+        :rows="rows"
+        spellcheck="false"
+        @input="handleInput"
+        @scroll="handleScroll"
+        @keydown="handleKeyDown"
+        @blur="emit('blur', $event)"
+        @focus="emit('focus', $event)"
+      ></textarea>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted } from 'vue'
+import { tokenizeCodeLine, type CodeLanguage } from '@/utils/codeHighlight'
 
 const props = withDefaults(defineProps<{
   modelValue?: string
@@ -30,12 +45,14 @@ const props = withDefaults(defineProps<{
   readonly?: boolean
   autoPair?: boolean
   rows?: number | string
+  language?: CodeLanguage | null
 }>(), {
   modelValue: '',
   placeholder: '',
   disabled: false,
   readonly: false,
-  autoPair: true
+  autoPair: true,
+  language: null,
 })
 
 const emit = defineEmits<{
@@ -45,7 +62,16 @@ const emit = defineEmits<{
 }>()
 
 const gutterRef = ref<HTMLDivElement | null>(null)
+const highlightRef = ref<HTMLPreElement | null>(null)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
+
+const isHighlighted = computed(() => Boolean(props.language))
+const highlightedLines = computed(() => {
+  if (!props.language) return []
+  const val = props.modelValue || ''
+  return val.split('\n').map((line) => tokenizeCodeLine(line, props.language))
+})
+const endsWithNewline = computed(() => (props.modelValue || '').endsWith('\n'))
 
 // Calculate line count to determine gutter content and width
 const lineCount = computed(() => {
@@ -74,8 +100,13 @@ const handleInput = (e: Event) => {
 }
 
 const handleScroll = () => {
-  if (gutterRef.value && textareaRef.value) {
-    gutterRef.value.scrollTop = textareaRef.value.scrollTop
+  const textarea = textareaRef.value
+  if (!textarea) return
+  if (gutterRef.value) {
+    gutterRef.value.scrollTop = textarea.scrollTop
+  }
+  if (highlightRef.value) {
+    highlightRef.value.style.transform = `translate3d(${-textarea.scrollLeft}px, ${-textarea.scrollTop}px, 0)`
   }
 }
 
@@ -217,6 +248,13 @@ const handleKeyDown = (e: KeyboardEvent) => {
   box-sizing: border-box;
 }
 
+.v2-code-editor.is-highlighted .v2-code-editor-gutter {
+  border-right: 1px solid var(--v2-surface-3);
+}
+html.dark .v2-code-editor.is-highlighted .v2-code-editor-gutter {
+  border-right-color: rgba(255, 255, 255, 0.06);
+}
+
 .v2-code-editor-gutter-content {
   margin: 0;
   padding: 12px 8px;
@@ -230,8 +268,63 @@ const handleKeyDown = (e: KeyboardEvent) => {
   opacity: 0.65;
 }
 
-.v2-code-editor-textarea {
+.v2-code-editor-stage {
+  position: relative;
   flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--v2-surface);
+}
+
+.v2-code-editor.is-highlighted .v2-code-editor-stage {
+  background: var(--v2-bg-base);
+}
+
+.v2-code-editor-highlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-width: 100%;
+  min-height: 100%;
+  margin: 0;
+  padding: 12px 14px;
+  box-sizing: border-box;
+  font-size: inherit;
+  font-weight: 400;
+  line-height: inherit;
+  font-family: inherit;
+  letter-spacing: 0;
+  tab-size: 2;
+  white-space: pre;
+  word-wrap: normal;
+  color: var(--v2-text);
+  pointer-events: none;
+  user-select: none;
+  will-change: transform;
+}
+
+.v2-tok-key { color: #1d4ed8; }
+.v2-tok-string { color: #047857; }
+.v2-tok-number { color: #b45309; }
+.v2-tok-bool { color: #7c3aed; }
+.v2-tok-section { color: #0369a1; }
+.v2-tok-comment { color: var(--v2-text-3); opacity: 0.78; }
+.v2-tok-punct { color: var(--v2-text-3); }
+
+html.dark .v2-tok-key { color: #7dd3fc; }
+html.dark .v2-tok-string { color: #6ee7b7; }
+html.dark .v2-tok-number { color: #fcd34d; }
+html.dark .v2-tok-bool { color: #c4b5fd; }
+html.dark .v2-tok-section { color: #38bdf8; }
+
+.v2-code-editor-textarea {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  width: 100%;
+  height: 100%;
   margin: 0;
   padding: 12px 14px;
   box-sizing: border-box;
@@ -240,12 +333,32 @@ const handleKeyDown = (e: KeyboardEvent) => {
   outline: none;
   color: var(--v2-text);
   font-size: inherit;
+  font-weight: 400;
   line-height: inherit;
   font-family: inherit;
+  letter-spacing: 0;
   resize: none;
   white-space: pre;
+  word-wrap: normal;
   overflow: auto;
   tab-size: 2;
+}
+
+.v2-code-editor-textarea.is-highlighted {
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--v2-text);
+}
+
+.v2-code-editor-textarea.is-highlighted::placeholder {
+  color: var(--v2-text-3);
+  -webkit-text-fill-color: var(--v2-text-3);
+}
+
+.v2-code-editor-textarea.is-highlighted::selection {
+  background: color-mix(in srgb, var(--v2-accent) 28%, transparent);
+  -webkit-text-fill-color: transparent;
 }
 
 /* Custom Scrollbar Styles for the Textarea */

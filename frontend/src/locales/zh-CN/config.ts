@@ -26,6 +26,7 @@ export default {
     local: '本地备份',
     export: '导出',
     import: '导入',
+    configure: '配置',
     webdavSettings: 'WebDAV 设置',
     exportToWebdav: '导出到 WebDAV',
     importFromWebdav: '从 WebDAV 导入'
