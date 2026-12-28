@@ -246,67 +246,59 @@ async fn sync_prompt_to_cli_async(
 ) -> Result<()> {
     let (path, json_path) = resolve_prompt_file(db, cli_type).await?;
 
-    if let Some(parent) = path.parent() {
-        if !tokio::fs::try_exists(parent).await.unwrap_or(false) {
-            return Ok(());
-        }
+    if !is_enabled && !tokio::fs::try_exists(&path).await.unwrap_or(false) {
+        return Ok(());
+    }
 
-        if !json_path.is_empty() {
-            let raw = tokio::fs::read_to_string(&path).await.unwrap_or_default();
-            let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-            let current = serde_json::from_str::<serde_json::Value>(text)
-                .ok()
-                .and_then(|mut value| {
-                    for key in &json_path {
-                        value = value.get(key)?.clone();
-                    }
-                    value.as_str().map(str::to_string)
-                });
-            let target = if is_enabled {
-                Some(prompt_content.to_string())
-            } else if current.as_deref().is_some_and(|value| {
-                normalize_prompt_text(value) == normalize_prompt_text(prompt_content)
-            }) {
-                // 清空而不是删除该键：删除会连带清掉空的父对象（如 personalization）
-                Some(String::new())
-            } else {
-                None
+    if !json_path.is_empty() {
+        let raw = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+        let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+        let current = serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .and_then(|mut value| {
+                for key in &json_path {
+                    value = value.get(key)?.clone();
+                }
+                value.as_str().map(str::to_string)
+            });
+        let target = if is_enabled {
+            Some(prompt_content.to_string())
+        } else if current.as_deref().is_some_and(|value| {
+            normalize_prompt_text(value) == normalize_prompt_text(prompt_content)
+        }) {
+            // 清空而不是删除该键：删除会连带清掉空的父对象（如 personalization）
+            Some(String::new())
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            let context = PatchContext {
+                target_endpoint: String::new(),
+                target_token: String::new(),
+                agent_id: cli_type.to_string(),
             };
-            if let Some(target) = target {
-                let context = PatchContext {
-                    target_endpoint: String::new(),
-                    target_token: String::new(),
-                    agent_id: cli_type.to_string(),
-                };
-                let operation = ConfigOperation {
-                    id: "prompt".to_string(),
-                    op: ConfigOperationKind::Set,
-                    file: path.to_string_lossy().into_owned(),
-                    format: ConfigFormat::Json,
-                    private: false,
-                    preserve_on_remove: false,
-                    path: json_path,
-                    value: Some(serde_json::Value::String(target)),
-                };
-                let next = patch_content(ConfigFormat::Json, &raw, &[operation], &context)?;
-                write_atomic_text(&path, &next).await?;
-            }
-            return Ok(());
+            let operation = ConfigOperation {
+                id: "prompt".to_string(),
+                op: ConfigOperationKind::Set,
+                file: path.to_string_lossy().into_owned(),
+                format: ConfigFormat::Json,
+                private: false,
+                preserve_on_remove: false,
+                path: json_path,
+                value: Some(serde_json::Value::String(target)),
+            };
+            let next = patch_content(ConfigFormat::Json, &raw, &[operation], &context)?;
+            write_atomic_text(&path, &next).await?;
         }
+        return Ok(());
+    }
 
-        if is_enabled {
-            tokio::fs::write(&path, prompt_content).await.map_err(|e| {
-                tracing::error!("Failed to write prompt file: {}", e);
-                e.to_string()
-            })?;
-        } else if tokio::fs::try_exists(&path).await.unwrap_or(false) {
-            let file_content = tokio::fs::read_to_string(&path).await.unwrap_or_default();
-            if normalize_prompt_text(prompt_content) == normalize_prompt_text(&file_content) {
-                tokio::fs::write(&path, "").await.map_err(|e| {
-                    tracing::error!("Failed to clear prompt file: {}", e);
-                    e.to_string()
-                })?;
-            }
+    if is_enabled {
+        write_atomic_text(&path, prompt_content).await?;
+    } else {
+        let file_content = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+        if normalize_prompt_text(prompt_content) == normalize_prompt_text(&file_content) {
+            write_atomic_text(&path, "").await?;
         }
     }
 

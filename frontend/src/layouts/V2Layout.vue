@@ -271,7 +271,7 @@
 import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-shell'
-import { useWindowSize } from '@vueuse/core'
+import { useResizeObserver, useWindowSize } from '@vueuse/core'
 import { translate } from '@/locales'
 import { useI18n } from 'vue-i18n'
 import { useThemeStore } from '@/stores/theme'
@@ -368,7 +368,12 @@ function scheduleNavSliderUpdate() {
   nextTick(() => requestAnimationFrame(updateNavSlider))
 }
 
-watch(() => [route.path, width.value, visibleNav.value.length, overflowNav.value.length], scheduleNavSliderUpdate)
+useResizeObserver(navEl, updateNavSlider)
+
+watch(
+  () => [route.path, width.value, visibleNav.value.map(it => it.label).join('|'), overflowNav.value.length],
+  scheduleNavSliderUpdate
+)
 
 function isActive(path: string) {
   return path === '/' ? route.path === '/' : route.path.startsWith(path)
