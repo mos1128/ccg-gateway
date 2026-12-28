@@ -597,10 +597,10 @@ watch(() => form.value.profile, () => {
 <style scoped>
 .st-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .st-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-.st-top { flex-shrink: 0; display: flex; justify-content: flex-end; padding: 13px 18px; border-bottom: 1px solid var(--v2-surface-2); }
+.st-top { flex-shrink: 0; display: flex; justify-content: flex-end; padding: 13px 18px; border-bottom: 1px solid var(--v2-surface-3); }
 .st-empty-card { flex: 1; min-height: 0; }
 .st-tablewrap { flex: 1; min-height: 0; overflow: auto; }
-.st-tablewrap thead th { position: sticky; top: 0; z-index: 1; text-align: center; }
+.st-tablewrap thead th { position: sticky; top: 0; z-index: 1; text-align: center; background: var(--v2-table-head-bg); }
 .st-tablewrap tbody td { text-align: center; }
 .st-name { font-weight: var(--v2-fw-medium); }
 .st-acts { display: flex; align-items: center; justify-content: center; gap: 2px; }
@@ -615,20 +615,20 @@ watch(() => form.value.profile, () => {
 .st-days { min-width: 0; }
 
 .st-prov-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-.st-prov-all { cursor: pointer; font-size: var(--v2-fs-xs); color: var(--v2-accent); }
+.st-prov-all { cursor: pointer; font-size: var(--v2-fs-xs); color: var(--v2-signal); font-weight: var(--v2-fw-medium); }
 .st-prov-list { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .st-runs { margin-bottom: 18px; }
 .st-runs:last-child { margin-bottom: 0; }
 .st-subtitle { font-size: var(--v2-fs-xs); font-weight: var(--v2-fw-semibold); color: var(--v2-text-3); margin-bottom: 8px; }
-.st-table-wrap { overflow-x: auto; border: 1px solid var(--v2-surface-3); border-radius: var(--v2-r); }
+.st-table-wrap { overflow-x: auto; border: none; border-radius: var(--v2-r); background: var(--v2-surface-solid); box-shadow: 0 0 0 1px var(--v2-surface-3); }
 .st-runs .v2-table th,
 .st-runs .v2-table td {
   padding: 8px 10px;
   text-align: center;
 }
 .st-run-row { cursor: pointer; }
-.st-run-row.on td { background: var(--v2-surface-2); }
+.st-run-row.on td { background: var(--v2-selected-bg); }
 .st-err { max-width: 220px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .st-inline { padding: 14px; text-align: center; }
 </style>

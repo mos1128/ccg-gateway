@@ -234,25 +234,37 @@
           </div>
         </div>
       </div>
-      <div class="dr-sec-title dr-price-title">{{ t('providers.billing.title') }}</div>
-      <div class="v2-field dr-multiplier-field">
-        <label class="v2-label">{{ t('providers.billing.multiplierLabel') }}</label>
-        <div class="v2-input-wrapper">
-          <input v-model.number="form.price_multiplier" type="number" min="0.01" step="0.01" class="v2-input">
-          <span class="v2-input-unit">×</span>
+      <div class="dr-group-card">
+        <div class="dr-setting-row">
+          <div class="dr-setting-info">
+            <div class="dr-group-title">{{ t('providers.billing.title') }}</div>
+            <label class="dr-setting-label">{{ t('providers.billing.multiplierLabel') }}</label>
+            <div class="dr-group-hint">{{ t('providers.billing.multiplierHint') }}</div>
+          </div>
+          <div class="dr-setting-control">
+            <div class="v2-input-wrapper">
+              <input v-model.number="form.price_multiplier" type="number" min="0.01" step="0.01" class="v2-input">
+              <span class="v2-input-unit">×</span>
+            </div>
+          </div>
         </div>
-        <div class="v2-hint">{{ t('providers.billing.multiplierHint') }}</div>
       </div>
-      <div class="dr-sec-title dr-price-title">{{ t('providers.redaction.title') }}</div>
-      <div class="v2-field dr-multiplier-field">
-        <label class="v2-label">{{ t('providers.redaction.modeLabel') }}</label>
-        <AppSelect
-          :model-value="form.redaction_mode"
-          :options="redactionModeOptions"
-          width="100%"
-          @change="value => form.redaction_mode = value as RedactionMode"
-        />
-        <div class="v2-hint">{{ t('providers.redaction.hint') }}</div>
+      <div class="dr-group-card">
+        <div class="dr-setting-row">
+          <div class="dr-setting-info">
+            <div class="dr-group-title">{{ t('providers.redaction.title') }}</div>
+            <label class="dr-setting-label">{{ t('providers.redaction.modeLabel') }}</label>
+            <div class="dr-group-hint">{{ t('providers.redaction.hint') }}</div>
+          </div>
+          <div class="dr-setting-control">
+            <AppSelect
+              :model-value="form.redaction_mode"
+              :options="redactionModeOptions"
+              width="100%"
+              @change="value => form.redaction_mode = value as RedactionMode"
+            />
+          </div>
+        </div>
       </div>
     </div>
   </V2Drawer>
@@ -380,9 +392,9 @@ watch(() => props.modelValue, (open) => {
   gap: 8px;
   margin-bottom: var(--v2-space-4);
   padding: 10px 12px;
-  border-left: 2px solid var(--v2-accent);
-  border-radius: 4px;
-  background: var(--v2-surface-2);
+  border-left: 2px solid var(--v2-signal);
+  border-radius: var(--v2-r-sm);
+  background: var(--v2-hover-wash);
   color: var(--v2-text-2);
   font-size: var(--v2-fs-sm);
   line-height: 1.5;
@@ -399,7 +411,6 @@ watch(() => props.modelValue, (open) => {
   white-space: pre-line;
 }
 .dr-translate-note { margin-top: 6px; color: var(--v2-warning); font-size: var(--v2-fs-xs); line-height: 1.5; }
-.dr-sec-title { font-size: var(--v2-fs-sm); font-weight: var(--v2-fw-semibold); color: var(--v2-text); }
 .dr-map { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 9px; align-items: center; }
 .dr-map-single { grid-template-columns: 1fr auto; }
 .dr-tier-row { grid-template-columns: auto 1fr auto auto 1fr auto; gap: 8px; }
@@ -408,11 +419,17 @@ watch(() => props.modelValue, (open) => {
 .dr-arrow { color: var(--v2-text-3); font-size: var(--v2-fs-sm); }
 .dr-map :deep(.dr-model-target) { width: 100%; min-width: 0; }
 .dr-map :deep(.dr-model-target .el-input__wrapper) {
-  height: 30px;
+  height: var(--v2-control-h, 38px);
   padding: 0 12px;
   border-radius: var(--v2-r);
-  background: var(--v2-bg-base);
-  box-shadow: none !important;
+  background: var(--v2-control-bg);
+  box-shadow: var(--v2-control-shadow) !important;
+}
+.dr-map :deep(.dr-model-target .el-input__wrapper:hover) {
+  box-shadow: var(--v2-control-hover-shadow) !important;
+}
+.dr-map :deep(.dr-model-target .el-input__wrapper.is-focus) {
+  box-shadow: var(--v2-control-focus-shadow) !important;
 }
 .dr-map :deep(.dr-model-target .el-input__inner) {
   color: var(--v2-text);
@@ -421,34 +438,36 @@ watch(() => props.modelValue, (open) => {
 }
 
 .dr-model-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 232px; overflow-y: auto; }
-.dr-model-row { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border-radius: var(--v2-r-sm); background: var(--v2-bg-base); max-width: 100%; }
+.dr-model-row { display: inline-flex; align-items: center; gap: 4px; padding: 3px 5px 3px 9px; border-radius: var(--v2-r-sm); background: var(--v2-control-bg); box-shadow: var(--v2-control-shadow); max-width: 100%; }
 .dr-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--v2-fs-sm); color: var(--v2-text); }
 .dr-model-dot { width: 6px; height: 6px; border-radius: var(--v2-r-full, 999px); background: var(--v2-text-3); flex-shrink: 0; cursor: help; }
-.dr-model-dot.manual { background: var(--v2-accent); }
+.dr-model-dot.manual { background: var(--v2-signal); }
 .dr-model-legend { display: flex; align-items: center; gap: 5px; margin-top: 8px; font-size: var(--v2-fs-xs); color: var(--v2-text-3); }
 .dr-model-legend .dr-model-dot { cursor: default; }
 .dr-model-legend > span:not(:first-child) { margin-left: 12px; }
-.dr-model-x { width: 20px; height: 20px; border: none; background: transparent; flex-shrink: 0; }
+.dr-model-x { width: 20px; height: 20px; border: none; background: transparent; box-shadow: none; flex-shrink: 0; }
 .dr-model-add { padding-top: 4px; }
+.dr-model-add .v2-btn { height: var(--v2-control-h, 38px); padding-top: 0; padding-bottom: 0; }
 
 .dr-group-card {
-  border: 1px solid rgba(0, 0, 0, 0.045);
-  border-radius: var(--v2-r-lg);
-  background: var(--v2-surface);
+  border: none;
+  border-top: 1px solid var(--v2-surface-3);
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
-  overflow: hidden;
-  margin-bottom: 20px;
+  overflow: visible;
+  margin-bottom: 18px;
 }
-html.dark .dr-group-card {
-  border-color: rgba(255, 255, 255, 0.04);
+.dr-group-card:first-child {
+  border-top: none;
 }
 .dr-group-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  background: var(--v2-surface-2);
-  border-bottom: 1px solid var(--v2-surface-3);
+  padding: 14px 0 10px;
+  background: transparent;
+  border-bottom: none;
 }
 .dr-group-header > div:first-child { min-width: 0; }
 .dr-group-header > button { flex-shrink: 0; }
@@ -482,23 +501,57 @@ html.dark .dr-group-card {
   overflow: auto;
 }
 .dr-group-body {
-  padding: 16px;
+  padding: 4px 0 8px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-height: 104px;
+  min-height: 0;
 }
 .dr-empty {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 20px 0;
   color: var(--v2-text-3);
   font-size: var(--v2-fs-xs);
 }
-.dr-price-title { margin: 22px 0 12px; display: flex; align-items: baseline; gap: 8px; }
-.dr-price-title .v2-hint { margin-top: 0; }
-.dr-multiplier-field { max-width: 240px; }
+.dr-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 16px 0 4px;
+}
+.dr-setting-info {
+  flex: 1;
+  min-width: 0;
+}
+.dr-setting-label {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--v2-fs-xs);
+  font-weight: var(--v2-fw-medium);
+  color: var(--v2-text-2);
+}
+.dr-setting-info .dr-group-hint {
+  margin-top: 4px;
+  line-height: 1.5;
+}
+.dr-setting-control {
+  width: 180px;
+  flex-shrink: 0;
+}
+@media (max-width: 560px) {
+  .dr-setting-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .dr-setting-control {
+    width: 100%;
+  }
+}
 
 .v2-input-wrapper {
   position: relative;

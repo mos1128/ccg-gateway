@@ -66,14 +66,15 @@ function onSelectChange(value: string | number) {
 </script>
 
 <style scoped>
-/* Make el-select trigger box look flat, borderless and match the custom style */
+/* Make el-select trigger box look crisp, borderless and match Morning Mist */
 .app-select-el :deep(.el-select__wrapper) {
-  box-shadow: none !important;
-  border: 1px solid transparent !important;
-  background-color: var(--v2-bg-base) !important;
+  box-shadow: var(--v2-control-shadow) !important;
+  border: none !important;
+  background-color: var(--v2-control-bg) !important;
   border-radius: var(--v2-r) !important;
-  height: 30px !important;
-  min-height: 30px !important;
+  height: var(--v2-control-h, 32px) !important;
+  min-height: var(--v2-control-h, 32px) !important;
+  transition: box-shadow 0.16s ease, background-color 0.16s ease;
 }
 
 .app-select-el.el-select--small :deep(.el-select__wrapper) {
@@ -82,10 +83,13 @@ function onSelectChange(value: string | number) {
   min-height: 24px !important;
 }
 
-/* Ensure no border when hovered or focused */
-.app-select-el :deep(.el-select__wrapper:hover),
+.app-select-el :deep(.el-select__wrapper:hover) {
+  box-shadow: var(--v2-control-hover-shadow) !important;
+  border-color: transparent !important;
+}
+
 .app-select-el :deep(.el-select__wrapper.is-focused) {
-  box-shadow: none !important;
+  box-shadow: var(--v2-control-focus-shadow) !important;
   border-color: transparent !important;
 }
 

@@ -252,7 +252,8 @@ async function openFolder() {
   position: fixed;
   inset: 0;
   background: var(--v2-mask-bg);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -269,8 +270,8 @@ async function openFolder() {
   width: 600px;
   max-width: 95vw;
   max-height: 86vh;
-  background: var(--v2-surface);
-  border: 1px solid var(--v2-surface-3);
+  background: var(--v2-surface-solid);
+  border: none;
   border-radius: var(--v2-r-lg);
   box-shadow: var(--v2-shadow-pop);
   display: flex;
@@ -355,7 +356,7 @@ async function openFolder() {
   width: 13px;
   height: 13px;
   border: 2px solid var(--v2-surface-3);
-  border-top-color: var(--v2-accent);
+  border-top-color: var(--v2-signal);
   border-radius: 50%;
   animation: update-spin 0.8s linear infinite;
   flex-shrink: 0;
@@ -390,13 +391,15 @@ async function openFolder() {
   color: var(--v2-text-3);
 }
 .update-notes {
-  border: 1px solid var(--v2-surface-3);
+  border: none;
   border-radius: var(--v2-r);
+  background: var(--v2-control-bg);
+  box-shadow: var(--v2-control-shadow);
   overflow: hidden;
 }
 .update-notes-title {
   padding: 9px 14px;
-  background: var(--v2-surface-2);
+  background: transparent;
   border-bottom: 1px solid var(--v2-surface-3);
   font-size: var(--v2-fs-xs);
   font-weight: var(--v2-fw-medium);
@@ -420,7 +423,8 @@ async function openFolder() {
 .update-path {
   padding: 9px 12px;
   border-radius: var(--v2-r-sm);
-  background: var(--v2-bg-base);
+  background: var(--v2-control-bg);
+  box-shadow: var(--v2-control-shadow);
   font-size: var(--v2-fs-xs);
   color: var(--v2-text-2);
   overflow-wrap: anywhere;
@@ -442,7 +446,7 @@ async function openFolder() {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--v2-accent);
+  background: var(--v2-signal);
   transition: width 0.2s ease;
 }
 .update-progress-track.indeterminate span {

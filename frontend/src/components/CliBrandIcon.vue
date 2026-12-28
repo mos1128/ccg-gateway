@@ -2,6 +2,7 @@
   <svg
     v-if="templateIcon"
     class="cli-icon"
+    :class="{ 'is-dark-icon': isDarkIcon }"
     :width="width"
     :height="height"
     :viewBox="templateIcon.view_box"
@@ -49,6 +50,14 @@ const props = defineProps<{
 
 const agentStore = useAgentStore()
 const templateIcon = computed(() => agentStore.get(props.type)?.icon)
+const isDarkIcon = computed(() => {
+  const fill = templateIcon.value?.paths?.[0]?.fill
+  if (!fill || !/^#[0-9a-fA-F]{6}$/.test(fill)) return false
+  const r = parseInt(fill.slice(1, 3), 16)
+  const g = parseInt(fill.slice(3, 5), 16)
+  const b = parseInt(fill.slice(5, 7), 16)
+  return 0.299 * r + 0.587 * g + 0.114 * b < 110
+})
 const gradientId = `agent-icon-gradient-${getCurrentInstance()?.uid}`
 
 function pathFill(fill?: string | null): string | undefined {

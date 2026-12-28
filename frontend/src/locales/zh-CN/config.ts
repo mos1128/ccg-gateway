@@ -129,7 +129,7 @@ export default {
       restoredLabel: '还原后（返回本地）',
       matchesLabel: '命中记录（{count}）',
       noMatch: '未命中任何已启用规则',
-      sampleText: '连接 postgres://admin:MySuperSecret99@10.0.1.5:5432/orders_prod 超时\nANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345\nAuthorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789'
+      sampleText: "连接 postgres://admin:MySuperSecret99{'@'}10.0.1.5:5432/orders_prod 超时\nANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345\nAuthorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789"
     },
     msg: {
       enabled: '已开启全局脱敏，长对话下一轮将重建一次提示词缓存',

@@ -58,8 +58,8 @@ function startDrag(event: MouseEvent) {
   height: 34px;
   display: flex;
   align-items: center;
-  background: var(--v2-surface-2);
-  border-bottom: 1px solid var(--v2-surface-2);
+  background: var(--v2-topbar-bg);
+  border-bottom: none;
   flex-shrink: 0;
   user-select: none;
 }

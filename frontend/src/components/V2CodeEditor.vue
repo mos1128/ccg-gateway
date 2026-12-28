@@ -242,17 +242,10 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 .v2-code-editor-gutter {
   flex-shrink: 0;
-  background: var(--v2-bg-base);
+  background: transparent;
   overflow: hidden;
   user-select: none;
   box-sizing: border-box;
-}
-
-.v2-code-editor.is-highlighted .v2-code-editor-gutter {
-  border-right: 1px solid var(--v2-surface-3);
-}
-html.dark .v2-code-editor.is-highlighted .v2-code-editor-gutter {
-  border-right-color: rgba(255, 255, 255, 0.06);
 }
 
 .v2-code-editor-gutter-content {
@@ -275,11 +268,11 @@ html.dark .v2-code-editor.is-highlighted .v2-code-editor-gutter {
   min-height: 0;
   display: flex;
   overflow: hidden;
-  background: var(--v2-surface);
+  background: transparent;
 }
 
 .v2-code-editor.is-highlighted .v2-code-editor-stage {
-  background: var(--v2-bg-base);
+  background: transparent;
 }
 
 .v2-code-editor-highlight {
@@ -305,19 +298,13 @@ html.dark .v2-code-editor.is-highlighted .v2-code-editor-gutter {
   will-change: transform;
 }
 
-.v2-tok-key { color: #1d4ed8; }
-.v2-tok-string { color: #047857; }
-.v2-tok-number { color: #b45309; }
-.v2-tok-bool { color: #7c3aed; }
-.v2-tok-section { color: #0369a1; }
+.v2-tok-key { color: var(--v2-tok-key); }
+.v2-tok-string { color: var(--v2-tok-string); }
+.v2-tok-number { color: var(--v2-tok-number); }
+.v2-tok-bool { color: var(--v2-tok-bool); }
+.v2-tok-section { color: var(--v2-tok-section); }
 .v2-tok-comment { color: var(--v2-text-3); opacity: 0.78; }
 .v2-tok-punct { color: var(--v2-text-3); }
-
-html.dark .v2-tok-key { color: #7dd3fc; }
-html.dark .v2-tok-string { color: #6ee7b7; }
-html.dark .v2-tok-number { color: #fcd34d; }
-html.dark .v2-tok-bool { color: #c4b5fd; }
-html.dark .v2-tok-section { color: #38bdf8; }
 
 .v2-code-editor-textarea {
   position: relative;
@@ -328,7 +315,7 @@ html.dark .v2-tok-section { color: #38bdf8; }
   margin: 0;
   padding: 12px 14px;
   box-sizing: border-box;
-  background: var(--v2-surface);
+  background: transparent;
   border: none;
   outline: none;
   color: var(--v2-text);
@@ -357,7 +344,7 @@ html.dark .v2-tok-section { color: #38bdf8; }
 }
 
 .v2-code-editor-textarea.is-highlighted::selection {
-  background: color-mix(in srgb, var(--v2-accent) 28%, transparent);
+  background: color-mix(in srgb, var(--v2-signal) 26%, transparent);
   -webkit-text-fill-color: transparent;
 }
 
@@ -370,14 +357,14 @@ html.dark .v2-tok-section { color: #38bdf8; }
   background: transparent;
 }
 .v2-code-editor-textarea::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--v2-surface-3) 70%, transparent);
+  background: var(--v2-surface-3);
   border-radius: 5px;
-  border: 2.5px solid var(--v2-surface);
+  border: 2.5px solid transparent;
   background-clip: padding-box;
 }
 .v2-code-editor-textarea::-webkit-scrollbar-thumb:hover {
   background: var(--v2-text-3);
-  border: 2.5px solid var(--v2-surface);
+  border: 2.5px solid transparent;
   background-clip: padding-box;
 }
 </style>

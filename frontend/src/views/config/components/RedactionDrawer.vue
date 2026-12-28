@@ -70,54 +70,41 @@
 
     <!-- 自定义规则（官方凭证同款多行编辑框） -->
     <div v-show="activeTab === 'custom'" class="rd-panel">
-      <div class="v2-file-editor rd-editor-frame">
-        <div class="v2-file-editor-header rd-editor-header">
-          <div class="v2-file-editor-title">
-            <span class="rd-win-dots" aria-hidden="true">
-              <span class="rd-win-dot is-r"></span>
-              <span class="rd-win-dot is-y"></span>
-              <span class="rd-win-dot is-g"></span>
-            </span>
-            <svg class="file-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-              <polyline points="14 2 14 8 20 8"/>
-            </svg>
-            <span class="v2-file-editor-name">{{ t('config.redaction.custom.fileName') }}</span>
-            <span class="v2-pill v2-pill-neutral">{{ t('config.redaction.custom.activeCount', { count: customRuleCount }) }}</span>
-            <el-tooltip effect="light" placement="bottom-start" :show-after="150" popper-class="v2-profile-pop v2-scope">
-              <template #content>
-                <div class="profile-help">
-                  <div class="tooltip-title">{{ t('config.redaction.custom.helpTitle') }}</div>
-                  <div class="tooltip-item">
-                    <strong>{{ t('config.redaction.custom.helpExactTitle') }}</strong>
-                    <div class="rd-tip-code mono">orders_prod</div>
-                  </div>
-                  <div class="tooltip-item">
-                    <strong>{{ t('config.redaction.custom.helpAliasTitle') }}</strong>
-                    <div class="rd-tip-code mono">company.com => corp.example.com</div>
-                  </div>
-                  <div class="tooltip-item" style="border-top: 1px solid var(--v2-surface-2); padding-top: 8px; margin-top: 8px;">
-                    <strong>{{ t('config.redaction.custom.helpRegexTitle') }}</strong>
-                    <div class="rd-tip-code mono">{{ REGEX_HELP_EXAMPLE }}</div>
-                  </div>
+      <V2FileEditor
+        v-model="customTextDraft"
+        :filename="t('config.redaction.custom.fileName')"
+        language="redaction"
+        :auto-pair="false"
+        :placeholder="t('config.redaction.custom.placeholder')"
+        height="min(340px, 46vh)"
+        resizable
+      >
+        <template #meta>
+          <span class="v2-pill v2-pill-neutral">{{ t('config.redaction.custom.activeCount', { count: customRuleCount }) }}</span>
+          <el-tooltip effect="light" placement="bottom-start" :show-after="150" popper-class="v2-profile-pop v2-scope">
+            <template #content>
+              <div class="profile-help">
+                <div class="tooltip-title">{{ t('config.redaction.custom.helpTitle') }}</div>
+                <div class="tooltip-item">
+                  <strong>{{ t('config.redaction.custom.helpExactTitle') }}</strong>
+                  <div class="rd-tip-code mono">orders_prod</div>
                 </div>
-              </template>
-              <span class="v2-help">
-                <el-icon><InfoFilled /></el-icon>
-              </span>
-            </el-tooltip>
-          </div>
-        </div>
-        <div class="v2-file-editor-body">
-          <V2CodeEditor
-            v-model="customTextDraft"
-            class="rd-code-editor"
-            language="redaction"
-            :auto-pair="false"
-            :placeholder="t('config.redaction.custom.placeholder')"
-          />
-        </div>
-      </div>
+                <div class="tooltip-item">
+                  <strong>{{ t('config.redaction.custom.helpAliasTitle') }}</strong>
+                  <div class="rd-tip-code mono">company.com => corp.example.com</div>
+                </div>
+                <div class="tooltip-item" style="border-top: 1px solid var(--v2-surface-2); padding-top: 8px; margin-top: 8px;">
+                  <strong>{{ t('config.redaction.custom.helpRegexTitle') }}</strong>
+                  <div class="rd-tip-code mono">{{ REGEX_HELP_EXAMPLE }}</div>
+                </div>
+              </div>
+            </template>
+            <span class="v2-help">
+              <el-icon><InfoFilled /></el-icon>
+            </span>
+          </el-tooltip>
+        </template>
+      </V2FileEditor>
 
       <div v-if="customError" class="rd-error">{{ customError }}</div>
 
@@ -132,39 +119,24 @@
 
     <!-- 效果测试 -->
     <div v-show="activeTab === 'test'" class="rd-panel">
-      <div class="v2-file-editor rd-editor-frame">
-        <div class="v2-file-editor-header rd-editor-header">
-          <div class="v2-file-editor-title">
-            <span class="rd-win-dots" aria-hidden="true">
-              <span class="rd-win-dot is-r"></span>
-              <span class="rd-win-dot is-y"></span>
-              <span class="rd-win-dot is-g"></span>
-            </span>
-            <svg class="file-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-              <polyline points="14 2 14 8 20 8"/>
-            </svg>
-            <span class="v2-file-editor-name">sample.txt</span>
-          </div>
-          <div class="rd-editor-acts">
-            <button class="v2-file-editor-action" type="button" @click="fillTestSample">
-              <span>{{ t('config.redaction.test.fillSample') }}</span>
-            </button>
-            <button class="v2-file-editor-action" type="button" :disabled="testing || !testInput" @click="handleRunTest">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-              <span>{{ t('config.redaction.test.run') }}</span>
-            </button>
-          </div>
-        </div>
-        <div class="v2-file-editor-body">
-          <V2CodeEditor
-            v-model="testInput"
-            class="rd-test-editor"
-            :auto-pair="false"
-            :placeholder="t('config.redaction.test.inputPlaceholder')"
-          />
-        </div>
-      </div>
+      <V2FileEditor
+        v-model="testInput"
+        filename="sample.txt"
+        :auto-pair="false"
+        :placeholder="t('config.redaction.test.inputPlaceholder')"
+        height="150px"
+        resizable
+      >
+        <template #actions>
+          <button class="v2-file-editor-action" type="button" @click="fillTestSample">
+            <span>{{ t('config.redaction.test.fillSample') }}</span>
+          </button>
+          <button class="v2-file-editor-action" type="button" :disabled="testing || !testInput" @click="handleRunTest">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span>{{ t('config.redaction.test.run') }}</span>
+          </button>
+        </template>
+      </V2FileEditor>
 
       <template v-if="testResult">
         <div class="rd-test-grid">
@@ -206,7 +178,7 @@ import { useI18n } from 'vue-i18n'
 import { InfoFilled } from '@element-plus/icons-vue'
 import V2Drawer from '@/components/V2Drawer.vue'
 import V2Tabs from '@/components/V2Tabs.vue'
-import V2CodeEditor from '@/components/V2CodeEditor.vue'
+import V2FileEditor from '@/components/V2FileEditor.vue'
 import { redactionApi } from '@/api/redaction'
 import { notify } from '@/utils/notification'
 import { getErrorMessage } from '@/utils/error'
@@ -374,15 +346,11 @@ async function handleRunTest() {
 
 .rd-group-card {
   position: relative;
-  border: 1px solid rgba(15, 23, 42, 0.065);
-  border-radius: 12px;
-  background: var(--v2-surface);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 4px 16px -14px rgba(15, 23, 42, 0.14);
+  border: none;
+  border-radius: var(--v2-r);
+  background: var(--v2-surface-2);
+  box-shadow: none;
   overflow: hidden;
-}
-html.dark .rd-group-card {
-  border-color: rgba(255, 255, 255, 0.075);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
 }
 .rd-group-header {
   display: flex;
@@ -390,12 +358,8 @@ html.dark .rd-group-card {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 16px;
-  background: var(--v2-bg-base);
+  background: transparent;
   border-bottom: 1px solid var(--v2-surface-3);
-}
-html.dark .rd-group-header {
-  background: rgba(255, 255, 255, 0.025);
-  border-bottom-color: rgba(255, 255, 255, 0.065);
 }
 .rd-group-title-wrap {
   display: inline-flex;
@@ -407,7 +371,7 @@ html.dark .rd-group-header {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--v2-accent);
+  color: var(--v2-signal);
   flex-shrink: 0;
 }
 .rd-group-title {
@@ -470,16 +434,14 @@ html.dark .rd-group-header {
   margin-left: 14px;
   padding: 2px 8px;
   border-radius: 6px;
-  border: 1px solid var(--v2-surface-3);
-  background: var(--v2-bg-base);
+  border: none;
+  background: var(--v2-surface-solid);
+  box-shadow: 0 0 0 1px var(--v2-surface-3);
   font-size: 11px;
   color: var(--v2-text-2);
   line-height: 1.45;
   overflow-wrap: anywhere;
   transition: opacity 0.16s ease;
-}
-html.dark .rd-rule-meta {
-  border-color: rgba(255, 255, 255, 0.06);
 }
 .rd-rule-row.is-disabled .rd-rule-meta {
   opacity: 0.55;
@@ -493,63 +455,6 @@ html.dark .rd-rule-meta {
   overflow-wrap: anywhere;
 }
 
-.rd-editor-frame {
-  border: 1px solid var(--v2-surface-3);
-  border-radius: 11px;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
-}
-html.dark .rd-editor-frame {
-  border-color: rgba(255, 255, 255, 0.075);
-}
-.rd-editor-frame:focus-within {
-  border-color: color-mix(in srgb, var(--v2-accent) 55%, var(--v2-surface-3));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v2-accent) 10%, transparent);
-}
-.rd-editor-header {
-  background: color-mix(in srgb, var(--v2-surface-2) 60%, var(--v2-bg-base));
-}
-html.dark .rd-editor-header {
-  background: rgba(255, 255, 255, 0.028);
-  border-bottom-color: rgba(255, 255, 255, 0.07);
-}
-.rd-win-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-}
-.rd-win-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  opacity: 0.78;
-  transition: opacity 0.18s ease;
-}
-.rd-win-dot.is-r { background: #ef4444; }
-.rd-win-dot.is-y { background: #f59e0b; }
-.rd-win-dot.is-g { background: #22c55e; }
-.rd-editor-frame:hover .rd-win-dot,
-.rd-editor-frame:focus-within .rd-win-dot { opacity: 1; }
-.rd-code-editor {
-  height: min(340px, 46vh);
-  resize: vertical;
-  overflow: hidden;
-}
-.rd-test-editor {
-  height: 150px;
-  resize: vertical;
-  overflow: hidden;
-}
-.rd-editor-acts {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-.v2-file-editor-action:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 .rd-error {
   margin-top: -4px;
   padding: 8px 12px;
@@ -575,7 +480,7 @@ html.dark .rd-editor-header {
   }
 }
 .rd-card-masked {
-  border-top: 2px solid var(--v2-accent);
+  border-top: 2px solid var(--v2-info);
 }
 .rd-card-restored {
   border-top: 2px solid var(--v2-success);

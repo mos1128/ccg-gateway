@@ -24,9 +24,10 @@
         type="button"
         class="v2-chip"
         :class="{ on: isOn(c.id) }"
+        :style="c.chipStyle"
         @click="handleClick(c.id)"
       >
-        <span class="v2-chip-icon-wrapper">
+        <span class="v2-chip-icon-wrapper" :class="{ 'is-dark-icon': c.darkIcon }">
           <CliBrandIcon :type="c.id" width="13" height="13" />
         </span>
         {{ c.label }}
@@ -50,9 +51,58 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import type { AgentFeatureName, CliType, CliFlags } from '@/types/models'
+import type { AgentFeatureName, AgentIcon, CliType, CliFlags } from '@/types/models'
 import CliBrandIcon from '@/components/CliBrandIcon.vue'
 import { useAgentStore } from '@/stores/agents'
+
+const AGENT_CHIP_BRANDS: Record<string, { light: string; dark: string }> = {
+  claude_code: { light: '#c4623f', dark: '#e89a7e' },
+  codex: { light: '#0e8366', dark: '#34d399' },
+  kimi_code: { light: '#256eb8', dark: '#60a5fa' },
+  antigravity: { light: '#2c6ed5', dark: '#7eb2ff' },
+  workbuddy: { light: '#008f6b', dark: '#2dd4bf' },
+  omp: { light: '#8248c8', dark: '#c084fc' },
+}
+
+function parseHexRgb(color?: string | null): [number, number, number] | null {
+  if (!color || !/^#[0-9a-fA-F]{6}$/.test(color)) return null
+  return [
+    parseInt(color.slice(1, 3), 16),
+    parseInt(color.slice(3, 5), 16),
+    parseInt(color.slice(5, 7), 16),
+  ]
+}
+
+function isChromaticHex(color?: string | null): color is string {
+  const rgb = parseHexRgb(color)
+  if (!rgb) return false
+  return Math.max(rgb[0], rgb[1], rgb[2]) - Math.min(rgb[0], rgb[1], rgb[2]) >= 36
+}
+
+function extractChipBrandStyle(id: string, icon?: AgentIcon | null): Record<string, string> | undefined {
+  const preset = AGENT_CHIP_BRANDS[id]
+  if (preset) {
+    return {
+      '--v2-chip-brand-light': preset.light,
+      '--v2-chip-brand-dark': preset.dark,
+    }
+  }
+  const gradHex = icon?.linear_gradient?.find((stop) => isChromaticHex(stop.color))?.color
+  const pathHex = icon?.paths?.find((path) => isChromaticHex(path.fill))?.fill
+  const hex = gradHex || pathHex
+  if (!hex) return undefined
+  return {
+    '--v2-chip-brand-light': hex,
+    '--v2-chip-brand-dark': hex,
+  }
+}
+
+function isDarkAgentIcon(icon?: AgentIcon | null): boolean {
+  if (!icon) return true
+  const rgb = parseHexRgb(icon.paths?.[0]?.fill)
+  if (!rgb) return false
+  return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2] < 110
+}
 
 const props = withDefaults(defineProps<{
   flags?: CliFlags
@@ -75,7 +125,12 @@ const agentStore = useAgentStore()
 const tabs = computed(() => (props.feature
   ? agentStore.agentsFor(props.feature)
   : agentStore.visibleAgents
-).map((agent) => ({ id: agent.id, label: agent.name })))
+).map((agent) => ({
+  id: agent.id,
+  label: agent.name,
+  chipStyle: extractChipBrandStyle(agent.id, agent.icon),
+  darkIcon: isDarkAgentIcon(agent.icon),
+})))
 
 const root = ref<HTMLElement | null>(null)
 const scroller = ref<HTMLElement | null>(null)

@@ -185,13 +185,13 @@ function statusClass(status: 'pending' | 'success' | 'failed'): string {
 .text-muted { color: var(--v2-text-3); }
 
 .det-provider-groups { display: grid; gap: 12px; }
-.det-provider-group { padding: 14px; border: 1px solid var(--v2-surface-3); border-radius: var(--v2-r); }
+.det-provider-group { padding: 14px; border: none; border-radius: var(--v2-r); background: var(--v2-surface-2); }
 .det-provider-group-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
 .det-provider-group-title { display: flex; align-items: center; gap: 10px; font-size: var(--v2-fs-xs); }
 
 .det-results { margin-top: 18px; }
 .det-subtitle { font-size: var(--v2-fs-xs); font-weight: var(--v2-fw-semibold); color: var(--v2-text-3); margin-bottom: 8px; }
-.st-table-wrap { overflow-x: auto; border: 1px solid var(--v2-surface-3); border-radius: var(--v2-r); }
+.st-table-wrap { overflow-x: auto; border: none; border-radius: var(--v2-r); background: var(--v2-surface-solid); box-shadow: 0 0 0 1px var(--v2-surface-3); }
 .det-results .v2-table th,
 .det-results .v2-table td {
   padding: 8px 10px;

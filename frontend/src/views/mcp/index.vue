@@ -25,30 +25,23 @@
       </div>
       <div class="v2-field">
         <label class="v2-label">{{ t('mcp.configJson') }} <span class="req">*</span></label>
-        <div class="v2-file-editor">
-          <div class="v2-file-editor-header">
-            <div class="v2-file-editor-title">
-              <svg class="file-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                <polyline points="14 2 14 8 20 8"/>
-              </svg>
-              <span class="v2-file-editor-name">mcp.json</span>
-            </div>
+        <V2FileEditor
+          v-model="form.config_json"
+          filename="mcp.json"
+          language="json"
+          :rows="14"
+          placeholder='{"command": "npx", "args": ["-y", "@example/mcp"]}'
+          height="304px"
+          resizable
+          @blur="validateConfig"
+        >
+          <template #actions>
             <button class="v2-file-editor-action" type="button" @click="formatJson">
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
               <span>{{ t('mcp.format') }}</span>
             </button>
-          </div>
-          <div class="v2-file-editor-body">
-            <V2CodeEditor
-              v-model="form.config_json"
-              class="mcp-json-editor"
-              rows="14"
-              placeholder='{"command": "npx", "args": ["-y", "@example/mcp"]}'
-              @blur="validateConfig"
-            />
-          </div>
-        </div>
+          </template>
+        </V2FileEditor>
         <div v-if="validationError" class="json-err">{{ validationError }}</div>
       </div>
     </V2Drawer>
@@ -58,7 +51,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import V2Drawer from '@/components/V2Drawer.vue'
-import V2CodeEditor from '@/components/V2CodeEditor.vue'
+import V2FileEditor from '@/components/V2FileEditor.vue'
 import ConfigCard from '@/components/ConfigCard.vue'
 import { confirm } from '@/utils/confirm'
 import { notify } from '@/utils/notification'
@@ -189,6 +182,5 @@ onMounted(fetchList)
 </script>
 
 <style scoped>
-.mcp-json-editor { resize: vertical; overflow: hidden; }
 .json-err { color: var(--v2-danger); font-size: var(--v2-fs-xs); margin-top: 6px; }
 </style>

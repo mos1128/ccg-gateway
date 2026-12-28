@@ -129,7 +129,7 @@ export default {
       restoredLabel: 'Restored (Returned Locally)',
       matchesLabel: 'Matches ({count})',
       noMatch: 'No enabled rules matched',
-      sampleText: 'Timeout connecting to postgres://admin:MySuperSecret99@10.0.1.5:5432/orders_prod\nANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345\nAuthorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789'
+      sampleText: "Timeout connecting to postgres://admin:MySuperSecret99{'@'}10.0.1.5:5432/orders_prod\nANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345\nAuthorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789"
     },
     msg: {
       enabled: 'Global redaction enabled; active sessions will rebuild prompt cache once',

@@ -101,7 +101,7 @@ const rendered = computed(() => md.render(props.content || ''))
   margin-top: 4px;
 }
 .v2-md :deep(a) {
-  color: var(--v2-accent);
+  color: var(--v2-signal);
   text-decoration: none;
 }
 .v2-md :deep(a:hover) {

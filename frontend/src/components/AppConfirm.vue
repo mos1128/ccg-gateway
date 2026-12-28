@@ -100,7 +100,8 @@ defineExpose({ open })
   position: fixed;
   inset: 0;
   background: var(--v2-mask-bg);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -114,13 +115,13 @@ defineExpose({ open })
   pointer-events: auto;
 }
 .confirm-content {
-  background: var(--v2-surface);
+  background: var(--v2-surface-solid);
   border-radius: var(--v2-r-lg);
   width: 420px;
   max-width: 95vw;
   box-shadow: var(--v2-shadow-pop);
   overflow: hidden;
-  border: 1px solid var(--v2-surface-3);
+  border: none;
   display: flex;
   flex-direction: column;
   transform: scale(0.92);

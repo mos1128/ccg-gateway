@@ -100,7 +100,7 @@
         </header>
 
         <div class="cfg-timeout-grid">
-          <div class="cfg-timeout-tile" style="--gauge-color: var(--v2-accent)">
+          <div class="cfg-timeout-tile" style="--gauge-color: var(--v2-signal)">
             <label class="cfg-timeout-top">
               <span class="cfg-timeout-label">
                 <span class="cfg-timeout-label-text">{{ t('config.timeout.streamFirstByte') }}</span>
@@ -129,7 +129,7 @@
             >
           </div>
 
-          <div class="cfg-timeout-tile" style="--gauge-color: var(--v2-chart-cyan)">
+          <div class="cfg-timeout-tile" style="--gauge-color: var(--v2-info)">
             <label class="cfg-timeout-top">
               <span class="cfg-timeout-label">
                 <span class="cfg-timeout-label-text">{{ t('config.timeout.streamIdle') }}</span>
@@ -158,7 +158,7 @@
             >
           </div>
 
-          <div class="cfg-timeout-tile" style="--gauge-color: var(--v2-chart-purple)">
+          <div class="cfg-timeout-tile" style="--gauge-color: var(--v2-warning)">
             <label class="cfg-timeout-top">
               <span class="cfg-timeout-label">
                 <span class="cfg-timeout-label-text">{{ t('config.timeout.nonStream') }}</span>
@@ -610,39 +610,28 @@
     <V2Drawer v-model="presetDrawerVisible" :title="t('config.preset.editTitle', { name: activeCliLabel })" @confirm="handleSavePreset">
       <div class="preset-drawer-body">
         <div class="v2-field preset-editor-field">
-          <div class="v2-file-editor preset-file-editor">
-            <div class="v2-file-editor-header preset-file-header">
-              <div class="v2-file-editor-title">
-                <span class="cfg-win-dots" aria-hidden="true">
-                  <span class="cfg-win-dot is-r"></span>
-                  <span class="cfg-win-dot is-y"></span>
-                  <span class="cfg-win-dot is-g"></span>
-                </span>
-                <svg class="file-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                  <polyline points="14 2 14 8 20 8"/>
-                </svg>
-                <span class="v2-file-editor-name">{{ presetFileLabel }}</span>
-                <span
-                  class="v2-pill"
-                  :class="presetTempWriteMode === 'overwrite' ? 'v2-pill-warn' : 'v2-pill-accent'"
-                >{{ t(presetTempWriteMode === 'overwrite' ? 'config.preset.writeMode.overwrite' : 'config.preset.writeMode.merge') }}</span>
-              </div>
-              <button v-if="isJsonFormat" class="v2-file-editor-action" type="button" @click="formatPresetJson">
+          <V2FileEditor
+            v-model="presetTempConfig"
+            :filename="presetFileLabel"
+            :language="globalPresetFeature?.format || 'json'"
+            :placeholder="placeholder"
+            fill
+            min-height="320px"
+            @blur="validatePresetConfig"
+          >
+            <template #meta>
+              <span
+                class="v2-pill"
+                :class="presetTempWriteMode === 'overwrite' ? 'v2-pill-warn' : 'v2-pill-accent'"
+              >{{ t(presetTempWriteMode === 'overwrite' ? 'config.preset.writeMode.overwrite' : 'config.preset.writeMode.merge') }}</span>
+            </template>
+            <template v-if="isJsonFormat" #actions>
+              <button class="v2-file-editor-action" type="button" @click="formatPresetJson">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
                 <span>{{ t('config.preset.format') }}</span>
               </button>
-            </div>
-            <div class="v2-file-editor-body preset-editor-body">
-              <V2CodeEditor
-                v-model="presetTempConfig"
-                class="cfg-preset-editor"
-                :language="globalPresetFeature?.format || 'json'"
-                :placeholder="placeholder"
-                @blur="validatePresetConfig"
-              />
-            </div>
-          </div>
+            </template>
+          </V2FileEditor>
           <div v-if="globalPresetFeature?.format === 'cordis_yaml'" class="v2-hint">{{ t('config.preset.cordisHint') }}</div>
           <div v-if="presetValidationError" class="preset-err-banner">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -703,7 +692,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import V2Drawer from '@/components/V2Drawer.vue'
-import V2CodeEditor from '@/components/V2CodeEditor.vue'
+import V2FileEditor from '@/components/V2FileEditor.vue'
 import V2CliChips from '@/components/V2CliChips.vue'
 import CliBrandIcon from '@/components/CliBrandIcon.vue'
 import OverflowText from '@/components/OverflowText.vue'
@@ -1254,7 +1243,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   flex: 0 0 auto;
 }
 
-/* 立体材质卡片 + 极简高光 + 光标聚光灯（遵循 V2 纯白卡片基调） */
+/* 晨雾玻璃卡片（零边框、无嵌套内框） */
 .cfg-card {
   display: flex;
   flex-direction: column;
@@ -1262,11 +1251,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   padding: 18px 20px;
   position: relative;
   overflow: hidden;
-  border-radius: 14px;
-  border: 1px solid rgba(0, 0, 0, 0.045);
-  background: var(--v2-surface);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
-  transition: border-color 0.22s ease, box-shadow 0.22s ease;
+  transition: box-shadow 0.22s ease;
 }
 
 .cfg-card::after {
@@ -1276,7 +1261,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   border-radius: inherit;
   background: radial-gradient(
     340px circle at var(--spot-x, 50%) var(--spot-y, 50%),
-    color-mix(in srgb, var(--v2-accent) 4.5%, transparent),
+    var(--v2-card-spotlight),
     transparent 65%
   );
   opacity: 0;
@@ -1318,7 +1303,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   white-space: nowrap;
 }
 
-/* 极简双色标题图标（去套娃方框） */
+/* 极简双色标题图标 */
 .cfg-icon-badge {
   width: 20px;
   height: 20px;
@@ -1326,64 +1311,31 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: color 0.22s ease, filter 0.22s ease;
+  transition: color 0.22s ease;
 }
 .cfg-icon-badge.is-agent {
-  color: var(--agent-glow, var(--v2-accent));
+  color: var(--v2-signal);
 }
 .cfg-icon-badge.is-cyan {
-  color: var(--v2-chart-cyan);
+  color: var(--v2-signal);
 }
 .cfg-icon-badge.is-success {
   color: var(--v2-success);
-  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--v2-success) 45%, transparent));
 }
 .cfg-icon-badge.is-neutral {
   color: var(--v2-text-3);
 }
 .cfg-icon-badge.is-indigo {
-  color: var(--v2-accent);
+  color: var(--v2-info);
 }
 .cfg-icon-badge.is-purple {
-  color: var(--v2-chart-purple);
+  color: var(--v2-info);
 }
 
-/* ===== Band 1: Agent 运行配置（品牌动态光晕工作台） ===== */
+/* ===== Band 1: Agent 运行配置（直铺卡片 + 细线分栏） ===== */
 .cfg-hero {
   padding: 0;
-  background:
-    radial-gradient(
-      520px 220px at 10% -20%,
-      color-mix(in srgb, var(--agent-glow, var(--v2-accent)) 7%, transparent),
-      transparent 70%
-    ),
-    var(--v2-surface);
-}
-
-.cfg-hero::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: linear-gradient(
-    90deg,
-    var(--agent-glow, var(--v2-accent)) 0%,
-    color-mix(in srgb, var(--agent-glow, var(--v2-accent)) 22%, transparent) 55%,
-    transparent 100%
-  );
-  opacity: 0.8;
-  transition: background 0.35s ease;
-  z-index: 2;
-}
-
-.cfg-hero::after {
-  background: radial-gradient(
-    380px circle at var(--spot-x, 50%) var(--spot-y, 50%),
-    color-mix(in srgb, var(--agent-glow, var(--v2-accent)) 8%, transparent),
-    transparent 65%
-  );
+  background: var(--v2-surface);
 }
 
 .cfg-hero-head {
@@ -1391,7 +1343,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   align-items: center;
   gap: 14px;
   padding: 13px 20px;
-  border-bottom: 1px solid var(--v2-surface-2);
+  border-bottom: 1px solid var(--v2-surface-3);
   min-width: 0;
 }
 
@@ -1408,39 +1360,46 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 }
 
 .cfg-hero-body {
-  padding: 16px 20px;
+  padding: 6px 10px;
   display: grid;
   grid-template-columns: 1fr;
-  gap: 12px;
-  align-items: stretch;
+  gap: 16px;
+  align-items: center;
 }
 
 .cfg-hero-body.has-preset {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-/* 一体化精工命令路径条 */
+/* 路径栏直接落在卡片上，无内框 */
 .cfg-cmd-bar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 44px;
-  padding: 0 6px 0 8px;
+  height: 46px;
+  padding: 0 8px 0 10px;
   border-radius: 10px;
-  border: 1px solid rgba(15, 23, 42, 0.055);
-  background: var(--v2-surface-2);
+  border: none;
+  background: transparent;
   min-width: 0;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+  transition: background-color 0.16s ease;
 }
 
-.cfg-cmd-bar:hover {
-  border-color: color-mix(in srgb, var(--v2-text-3) 38%, transparent);
+.cfg-hero-body.has-preset .cfg-cmd-bar::after {
+  content: '';
+  position: absolute;
+  right: -8px;
+  top: 11px;
+  bottom: 11px;
+  width: 1px;
+  background: var(--v2-surface-3);
+  pointer-events: none;
 }
 
+.cfg-cmd-bar:hover,
 .cfg-cmd-bar:focus-within {
-  border-color: color-mix(in srgb, var(--agent-glow, var(--v2-accent)) 65%, transparent);
-  background: var(--v2-surface);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--agent-glow, var(--v2-accent)) 13%, transparent);
+  background: var(--v2-hover-wash);
 }
 
 .cfg-cmd-lead {
@@ -1454,8 +1413,9 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   width: 28px;
   height: 28px;
   border-radius: 7px;
-  background: var(--v2-surface);
-  border: 1px solid var(--v2-surface-3);
+  background: var(--v2-control-bg);
+  box-shadow: var(--v2-control-shadow);
+  border: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1521,28 +1481,26 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   flex-shrink: 0;
 }
 
-/* 右侧全局预设紧凑入口条 */
+/* 右侧全局预设直铺入口 */
 .cfg-preset-trigger {
-  height: 44px;
-  padding: 0 12px 0 14px;
+  height: 46px;
+  padding: 0 10px 0 12px;
   border-radius: 10px;
-  border: 1px solid rgba(15, 23, 42, 0.055);
-  background: var(--v2-surface-2);
+  border: none;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
   cursor: pointer;
-  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+  transition: background-color 0.16s ease;
 }
 
 .cfg-preset-trigger:hover,
 .cfg-preset-trigger:focus-visible {
   outline: none;
-  background: var(--v2-surface);
-  border-color: color-mix(in srgb, var(--agent-glow, var(--v2-accent)) 48%, rgba(15, 23, 42, 0.08));
-  box-shadow: 0 2px 10px -4px color-mix(in srgb, var(--agent-glow, var(--v2-accent)) 22%, rgba(15, 23, 42, 0.08));
+  background: var(--v2-hover-wash);
 }
 
 .cfg-preset-trigger:hover .cfg-action-chevron {
@@ -1573,27 +1531,10 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   text-overflow: ellipsis;
 }
 
-/* 抽屉代码框三色窗口点 */
-.cfg-win-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
+/* ===== Band 2: 请求超时精密仪表（细线三栏直铺，无嵌套框） ===== */
+.cfg-timeout-card {
+  padding-bottom: 0;
 }
-
-.cfg-win-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  opacity: 0.78;
-  transition: opacity 0.18s ease;
-}
-
-.cfg-win-dot.is-r { background: #ef4444; }
-.cfg-win-dot.is-y { background: #f59e0b; }
-.cfg-win-dot.is-g { background: #22c55e; }
-
-/* ===== Band 2: 请求超时精密仪表 ===== */
 .cfg-timeout-card .cfg-card-head {
   margin-bottom: 12px;
 }
@@ -1601,29 +1542,30 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 .cfg-timeout-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 0;
+  margin: 0 -20px;
+  border-top: 1px solid var(--v2-surface-3);
 }
 
 .cfg-timeout-tile {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 13px 15px 12px;
-  border-radius: 11px;
-  border: 1px solid rgba(15, 23, 42, 0.05);
-  background: var(--v2-surface-2);
+  gap: 12px;
+  padding: 16px 22px 20px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   min-width: 0;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+  transition: background-color 0.16s ease;
 }
 
-.cfg-timeout-tile:hover {
-  border-color: color-mix(in srgb, var(--gauge-color, var(--v2-accent)) 36%, rgba(15, 23, 42, 0.08));
+.cfg-timeout-tile + .cfg-timeout-tile {
+  border-left: 1px solid var(--v2-surface-3);
 }
 
+.cfg-timeout-tile:hover,
 .cfg-timeout-tile:focus-within {
-  border-color: var(--gauge-color, var(--v2-accent));
-  background: var(--v2-surface);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gauge-color, var(--v2-accent)) 13%, transparent);
+  background: var(--v2-hover-wash);
 }
 
 .cfg-timeout-top {
@@ -1699,10 +1641,10 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   cursor: pointer;
   background: linear-gradient(
     to right,
-    var(--gauge-color, var(--v2-accent)) 0%,
-    var(--gauge-color, var(--v2-accent)) var(--pct, 0%),
-    color-mix(in srgb, var(--v2-text) 10%, transparent) var(--pct, 0%),
-    color-mix(in srgb, var(--v2-text) 10%, transparent) 100%
+    var(--gauge-color, var(--v2-signal)) 0%,
+    var(--gauge-color, var(--v2-signal)) var(--pct, 0%),
+    var(--v2-slider-track) var(--pct, 0%),
+    var(--v2-slider-track) 100%
   );
 }
 
@@ -1712,28 +1654,28 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: var(--v2-surface);
-  border: 2px solid var(--gauge-color, var(--v2-accent));
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  background: var(--v2-thumb-bg);
+  border: 2px solid var(--gauge-color, var(--v2-signal));
+  box-shadow: var(--v2-thumb-shadow);
   transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .cfg-gauge-slider:hover::-webkit-slider-thumb {
   transform: scale(1.18);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--gauge-color, var(--v2-accent)) 18%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--gauge-color, var(--v2-signal)) 18%, transparent);
 }
 
 .cfg-gauge-slider::-moz-range-thumb {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: var(--v2-surface);
-  border: 2px solid var(--gauge-color, var(--v2-accent));
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  background: var(--v2-thumb-bg);
+  border: 2px solid var(--gauge-color, var(--v2-signal));
+  box-shadow: var(--v2-thumb-shadow);
   transition: transform 0.14s ease;
 }
 
-/* ===== Band 3 Left: 通透基础配置列表（直铺纯白卡片 + 细线分隔） ===== */
+/* ===== Band 3 Left: 通透基础配置列表（直铺卡片 + 细线分隔） ===== */
 .cfg-basic-body {
   flex: 1;
   display: flex;
@@ -1744,7 +1686,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 .cfg-toggle-group {
   border-radius: 0;
   border: none;
-  border-bottom: 1px solid var(--v2-surface-2);
+  border-bottom: 1px solid var(--v2-surface-3);
   background: transparent;
   overflow: visible;
   display: flex;
@@ -1761,7 +1703,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   margin: 0 -10px;
   border-radius: 0;
   cursor: pointer;
-  border-bottom: 1px solid var(--v2-surface-2);
+  border-bottom: 1px solid var(--v2-surface-3);
   transition: background-color 0.15s ease, border-radius 0.15s ease, border-color 0.15s ease;
 }
 
@@ -1770,7 +1712,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 }
 
 .cfg-toggle-row:hover {
-  background: var(--v2-surface-2);
+  background: var(--v2-hover-wash);
   border-radius: 8px;
   border-bottom-color: transparent;
 }
@@ -1783,7 +1725,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   padding: 6px 10px;
   border-radius: 0;
   border: none;
-  border-bottom: 1px solid var(--v2-surface-2);
+  border-bottom: 1px solid var(--v2-surface-3);
   background: transparent;
   display: flex;
   align-items: center;
@@ -1795,7 +1737,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 }
 
 .cfg-dock-bar:hover {
-  background: var(--v2-surface-2);
+  background: var(--v2-hover-wash);
   border-radius: 8px;
   border-bottom-color: transparent;
 }
@@ -1829,20 +1771,24 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   gap: 6px;
   padding: 3px 10px;
   border-radius: 999px;
-  background: var(--v2-surface-2);
-  border: 1px solid rgba(15, 23, 42, 0.055);
+  background: var(--v2-control-bg);
+  box-shadow: var(--v2-control-shadow);
+  border: none;
   font-size: 11px;
   font-weight: var(--v2-fw-medium);
   color: var(--v2-text-2);
 }
 
 .cfg-gw-pill.running {
-  border-color: color-mix(in srgb, var(--v2-success) 28%, transparent);
+  background: var(--v2-success-bg);
+  color: var(--v2-success);
+  box-shadow: none;
 }
 
 .cfg-gw-pill.error {
-  border-color: color-mix(in srgb, var(--v2-danger) 30%, transparent);
+  background: var(--v2-danger-bg);
   color: var(--v2-danger);
+  box-shadow: none;
 }
 
 .cfg-status-dot {
@@ -1895,22 +1841,25 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 }
 
 .cfg-accel-head:hover {
-  background: var(--v2-surface-2);
+  background: var(--v2-hover-wash);
 }
 
 .cfg-accel-body {
   margin-top: 4px;
   padding: 4px 6px 4px 10px;
-  border-radius: 9px;
-  border: 1px solid rgba(15, 23, 42, 0.06);
-  background: var(--v2-surface-2);
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+  border-radius: var(--v2-r);
+  border: none;
+  background: var(--v2-control-bg);
+  box-shadow: var(--v2-control-shadow);
+  transition: box-shadow 0.16s ease;
+}
+
+.cfg-accel-body:hover:not(:focus-within) {
+  box-shadow: var(--v2-control-hover-shadow);
 }
 
 .cfg-accel-body:focus-within {
-  border-color: var(--v2-accent);
-  background: var(--v2-surface);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v2-accent) 12%, transparent);
+  box-shadow: var(--v2-control-focus-shadow);
 }
 
 .cfg-update-prefix-row {
@@ -1940,28 +1889,9 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   cursor: not-allowed;
 }
 
-/* ===== Band 3 Right Top: 隐私脱敏护盾矩阵 ===== */
-.cfg-redaction-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: transparent;
-  transition: background 0.3s ease;
-  z-index: 2;
-}
-
-.cfg-redaction-card.is-active::before {
-  background: linear-gradient(90deg, var(--v2-success) 0%, color-mix(in srgb, var(--v2-success) 15%, transparent) 80%);
-}
-
-.cfg-redaction-card.is-active {
-  border-color: color-mix(in srgb, var(--v2-success) 26%, rgba(0, 0, 0, 0.045));
-  background:
-    radial-gradient(280px 150px at 100% 0%, color-mix(in srgb, var(--v2-success) 8%, transparent), transparent 72%),
-    var(--v2-surface);
+/* ===== Band 3 Right Top: 隐私脱敏护盾矩阵（直铺卡片 + 底部细线入口） ===== */
+.cfg-redaction-card {
+  padding-bottom: 0;
 }
 
 .cfg-redaction-body {
@@ -1969,7 +1899,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
 }
 
 .cfg-redaction-meter {
@@ -2016,15 +1946,14 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   text-overflow: ellipsis;
 }
 
-/* 硬件传感器式规则矩阵 */
+/* 规则指示矩阵直接铺在卡片上，无外框 */
 .cfg-rule-matrix {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  border: 1px solid rgba(15, 23, 42, 0.05);
-  background: var(--v2-surface-2);
+  padding: 4px 0;
+  border: none;
+  background: transparent;
   cursor: pointer;
 }
 
@@ -2033,8 +1962,8 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   min-width: 3px;
   height: 10px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--v2-text) 9%, transparent);
-  transition: background-color 0.22s ease, transform 0.14s ease, box-shadow 0.22s ease;
+  background: var(--v2-surface-3);
+  transition: background-color 0.22s ease, transform 0.14s ease;
 }
 
 .cfg-matrix-cell.is-on {
@@ -2043,7 +1972,6 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 
 .cfg-redaction-card.is-active .cfg-matrix-cell.is-on {
   background: var(--v2-success);
-  box-shadow: 0 0 8px -1px color-mix(in srgb, var(--v2-success) 55%, transparent);
 }
 
 .cfg-matrix-cell:hover {
@@ -2069,21 +1997,23 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 }
 
 .cfg-panel-action {
-  width: 100%;
-  height: 36px;
-  padding: 0 14px;
+  width: calc(100% + 40px);
+  margin: 0 -20px;
+  height: 44px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  border: 1px solid rgba(15, 23, 42, 0.055);
-  border-radius: 9px;
-  background: var(--v2-surface-2);
-  color: var(--v2-text);
+  border: none;
+  border-top: 1px solid var(--v2-surface-3);
+  border-radius: 0;
+  background: transparent;
+  color: var(--v2-text-2);
   font-size: 13px;
   font-weight: var(--v2-fw-medium);
   cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease;
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
 
 .cfg-panel-action-left {
@@ -2093,9 +2023,8 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 }
 
 .cfg-panel-action:hover {
-  background: var(--v2-surface);
-  border-color: rgba(15, 23, 42, 0.12);
-  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.1);
+  background: var(--v2-hover-wash);
+  color: var(--v2-text);
 }
 
 .cfg-panel-action:hover .cfg-action-chevron {
@@ -2115,7 +2044,11 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   transform: translateX(2px);
 }
 
-/* ===== Band 3 Right Bottom: 备份与同步 ===== */
+/* ===== Band 3 Right Bottom: 备份与同步（无框幽灵操作栏） ===== */
+.cfg-backup-card {
+  padding-bottom: 0;
+}
+
 .cfg-backup-head {
   gap: 10px;
 }
@@ -2134,11 +2067,17 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 .cfg-action-tiles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 0;
+  margin: 0 -20px;
+  border-top: 1px solid var(--v2-surface-3);
 }
 
 .cfg-action-tiles.is-triple {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.cfg-action-tiles > :not(:first-child) {
+  border-left: 1px solid var(--v2-surface-3);
 }
 
 .cfg-upload-tile {
@@ -2153,28 +2092,25 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 
 .cfg-action-tile {
   width: 100%;
-  height: 46px;
-  padding: 0 10px;
-  border: 1px solid rgba(15, 23, 42, 0.055);
-  border-radius: 10px;
-  background: var(--v2-surface-2);
+  height: 48px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  color: var(--v2-text);
+  color: var(--v2-text-2);
   cursor: pointer;
   min-width: 0;
-  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
 
 .cfg-action-tile:hover:not(.off):not(:disabled) {
-  border-color: color-mix(in srgb, var(--v2-chart-purple) 48%, var(--v2-surface-3));
-  background:
-    radial-gradient(120px 80px at 50% 0%, color-mix(in srgb, var(--v2-chart-purple) 10%, transparent), transparent 72%),
-    var(--v2-surface);
-  box-shadow: 0 6px 16px -12px color-mix(in srgb, var(--v2-chart-purple) 40%, transparent);
+  background: var(--v2-hover-wash);
+  color: var(--v2-text);
 }
 
 .cfg-action-tile.off,
@@ -2188,12 +2124,12 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--v2-text-2);
+  color: var(--v2-text-3);
   transition: color 0.18s ease, transform 0.18s ease;
 }
 
 .cfg-action-tile:hover:not(.off):not(:disabled) .cfg-tile-icon {
-  color: var(--v2-chart-purple);
+  color: var(--v2-signal);
 }
 
 .cfg-action-tile.is-up:hover:not(.off):not(:disabled) .cfg-tile-icon {
@@ -2207,7 +2143,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 .cfg-tile-label {
   font-size: 13px;
   font-weight: var(--v2-fw-medium);
-  color: var(--v2-text);
+  color: inherit;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2215,10 +2151,10 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 
 /* ===== 抽屉样式 ===== */
 .cfg-drawer-card {
-  padding: 18px;
-  border-radius: 11px;
-  border: 1px solid rgba(15, 23, 42, 0.055);
-  background: var(--v2-surface-2);
+  padding: 0;
+  border-radius: 0;
+  border: none;
+  background: transparent;
 }
 
 .v2-input-wrapper {
@@ -2232,19 +2168,19 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
 }
 
 .cfg-drawer-input {
-  height: 36px !important;
-  background: var(--v2-surface);
-  border-color: var(--v2-surface-3);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  height: var(--v2-control-h, 38px) !important;
+  border: none;
+  background: var(--v2-control-bg);
+  box-shadow: var(--v2-control-shadow);
+  transition: box-shadow 0.16s ease;
 }
 
-.cfg-drawer-input:hover {
-  border-color: color-mix(in srgb, var(--v2-text-3) 45%, transparent);
+.cfg-drawer-input:hover:not(:disabled):not(:focus) {
+  box-shadow: var(--v2-control-hover-shadow);
 }
 
 .cfg-drawer-input:focus {
-  border-color: var(--v2-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v2-accent) 12%, transparent);
+  box-shadow: var(--v2-control-focus-shadow);
 }
 
 .v2-input-wrapper.has-lead .cfg-drawer-input {
@@ -2288,8 +2224,10 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--v2-surface-3);
-  border-radius: 10px;
+  border: none;
+  border-radius: var(--v2-r);
+  background: var(--v2-surface-solid);
+  box-shadow: 0 0 0 1px var(--v2-surface-3);
 }
 
 .webdav-table-scroll {
@@ -2305,6 +2243,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   position: sticky;
   top: 0;
   z-index: 1;
+  background: var(--v2-table-head-bg);
 }
 
 .webdav-table-scroll .v2-table th,
@@ -2365,7 +2304,7 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   border-radius: 6px;
   padding: 4px 10px;
   background: transparent;
-  color: var(--v2-accent);
+  color: var(--v2-signal);
   font-size: 12px;
   font-weight: var(--v2-fw-medium);
   cursor: pointer;
@@ -2413,50 +2352,6 @@ async function toggleRedactionEnabled(value: string | number | boolean) {
   margin-bottom: 0;
 }
 
-.preset-file-editor {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border: 1px solid var(--v2-surface-3);
-  border-radius: 11px;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
-}
-
-.preset-file-editor:focus-within {
-  border-color: color-mix(in srgb, var(--v2-accent) 55%, var(--v2-surface-3));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v2-accent) 10%, transparent);
-}
-
-.preset-file-editor:hover .cfg-win-dot,
-.preset-file-editor:focus-within .cfg-win-dot { opacity: 1; }
-
-.preset-file-header {
-  background: var(--v2-surface-2);
-}
-
-html.dark .preset-file-header {
-  background: rgba(255, 255, 255, 0.028);
-  border-bottom-color: rgba(255, 255, 255, 0.07);
-}
-
-html.dark .cfg-drawer-input {
-  border-color: rgba(255, 255, 255, 0.08);
-}
-
-.preset-editor-body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.cfg-preset-editor {
-  flex: 1;
-  height: 100%;
-  min-height: 320px;
-}
-
 .preset-err-banner {
   margin-top: 8px;
   padding: 8px 12px;
@@ -2478,8 +2373,8 @@ html.dark .cfg-drawer-input {
 .cfg-writemode-bar {
   flex-shrink: 0;
   padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid rgba(15, 23, 42, 0.055);
+  border-radius: var(--v2-r);
+  border: none;
   background: var(--v2-surface-2);
   display: flex;
   align-items: center;
@@ -2545,93 +2440,6 @@ html.dark .cfg-drawer-input {
   to { transform: rotate(360deg); }
 }
 
-/* ===== 暗色模式立体材质调校 ===== */
-html.dark .cfg-card {
-  border-color: rgba(255, 255, 255, 0.075);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--v2-surface) 92%, #ffffff 3%) 0%,
-    var(--v2-surface) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.065),
-    0 12px 30px -20px rgba(0, 0, 0, 0.72);
-}
-
-html.dark .cfg-hero {
-  background:
-    radial-gradient(
-      540px 230px at 10% -25%,
-      color-mix(in srgb, var(--agent-glow, var(--v2-accent)) 15%, transparent),
-      transparent 70%
-    ),
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--v2-surface) 92%, #ffffff 3%) 0%,
-      var(--v2-surface) 100%
-    );
-}
-
-html.dark .cfg-redaction-card.is-active {
-  border-color: color-mix(in srgb, var(--v2-success) 34%, rgba(255, 255, 255, 0.08));
-  background:
-    radial-gradient(300px 160px at 100% 0%, color-mix(in srgb, var(--v2-success) 15%, transparent), transparent 72%),
-    linear-gradient(180deg, color-mix(in srgb, var(--v2-surface) 92%, #ffffff 3%) 0%, var(--v2-surface) 100%);
-}
-
-html.dark .cfg-card::after {
-  background: radial-gradient(
-    360px circle at var(--spot-x, 50%) var(--spot-y, 50%),
-    rgba(255, 255, 255, 0.045),
-    transparent 65%
-  );
-}
-
-html.dark .cfg-hero::after {
-  background: radial-gradient(
-    400px circle at var(--spot-x, 50%) var(--spot-y, 50%),
-    color-mix(in srgb, var(--agent-glow, var(--v2-accent)) 10%, transparent),
-    transparent 65%
-  );
-}
-
-html.dark .cfg-hero-divider,
-html.dark .cfg-cmd-sep {
-  background: rgba(255, 255, 255, 0.11);
-}
-
-html.dark .cfg-cmd-bar,
-html.dark .cfg-preset-trigger,
-html.dark .cfg-timeout-tile,
-html.dark .cfg-accel-body,
-html.dark .cfg-rule-matrix,
-html.dark .cfg-panel-action,
-html.dark .cfg-action-tile,
-html.dark .cfg-drawer-card,
-html.dark .cfg-writemode-bar {
-  background: var(--v2-bg-base);
-  border-color: rgba(255, 255, 255, 0.075);
-}
-
-html.dark .cfg-agent-emblem-sm,
-html.dark .cfg-gw-pill,
-html.dark .preset-file-editor {
-  border-color: rgba(255, 255, 255, 0.075);
-}
-
-html.dark .cfg-preset-trigger:hover,
-html.dark .cfg-preset-trigger:focus-visible,
-html.dark .cfg-panel-action:hover {
-  background: var(--v2-surface-2);
-  border-color: rgba(255, 255, 255, 0.14);
-}
-
-html.dark .cfg-toggle-group,
-html.dark .cfg-toggle-row,
-html.dark .cfg-dock-bar {
-  border-bottom-color: rgba(255, 255, 255, 0.06);
-}
-
 /* ===== 响应式布局 ===== */
 @media (max-width: 960px) {
   .cfg-bottom-grid {
@@ -2640,14 +2448,29 @@ html.dark .cfg-dock-bar {
 }
 
 @media (max-width: 820px) {
+  .cfg-hero-body {
+    gap: 4px;
+  }
   .cfg-hero-body.has-preset {
     grid-template-columns: 1fr;
+  }
+  .cfg-hero-body.has-preset .cfg-cmd-bar::after {
+    right: 10px;
+    left: 10px;
+    top: auto;
+    bottom: -2px;
+    width: auto;
+    height: 1px;
   }
 }
 
 @media (max-width: 760px) {
   .cfg-timeout-grid {
     grid-template-columns: 1fr;
+  }
+  .cfg-timeout-tile + .cfg-timeout-tile {
+    border-left: none;
+    border-top: 1px solid var(--v2-surface-3);
   }
 }
 

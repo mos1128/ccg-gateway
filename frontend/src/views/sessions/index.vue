@@ -366,11 +366,10 @@ onMounted(async () => {
 .ses-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 60px; color: var(--v2-text-3); }
 .ses-empty-t { font-size: var(--v2-fs-base); font-weight: var(--v2-fw-medium); color: var(--v2-text-2); }
 
-.ses-plist { overflow: hidden; }
-.ses-prow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 14px 16px; border-bottom: 1px solid var(--v2-surface-2); cursor: pointer; transition: background 0.15s; }
-.ses-prow:last-child { border-bottom: none; }
-.ses-prow:hover { background: var(--v2-surface-2); }
-.ses-picon { width: 36px; height: 36px; border-radius: 9px; background: var(--v2-surface-2); color: var(--v2-text-2); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.ses-plist { overflow: hidden; padding: 6px 8px; }
+.ses-prow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 13px 12px; border-bottom: none; border-radius: var(--v2-r); cursor: pointer; transition: background 0.15s ease; }
+.ses-prow:hover { background: var(--v2-row-hover-bg); }
+.ses-picon { width: 36px; height: 36px; border-radius: 10px; background: var(--v2-control-bg); box-shadow: var(--v2-control-shadow); color: var(--v2-text-2); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .ses-picon svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ses-pinfo { flex: 1; min-width: 0; }
 .ses-pname { font-size: var(--v2-fs-base); font-weight: var(--v2-fw-medium); color: var(--v2-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
@@ -387,11 +386,10 @@ onMounted(async () => {
 .ses-listhead-sub .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ses-search { width: 240px; flex-shrink: 0; }
 
-.ses-slist { padding: 4px 0; }
-.ses-srow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 15px 16px; border-bottom: 1px solid var(--v2-surface-2); cursor: pointer; transition: background 0.15s; }
-.ses-srow:last-child { border-bottom: none; }
-.ses-srow:hover { background: var(--v2-surface-2); }
-.ses-sicon { width: 36px; height: 36px; border-radius: 50%; background: var(--v2-surface-2); color: var(--v2-text-2); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.ses-slist { padding: 6px 8px; }
+.ses-srow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 14px 12px; border-bottom: none; border-radius: var(--v2-r); cursor: pointer; transition: background 0.15s ease; }
+.ses-srow:hover { background: var(--v2-row-hover-bg); }
+.ses-sicon { width: 36px; height: 36px; border-radius: 50%; background: var(--v2-control-bg); box-shadow: var(--v2-control-shadow); color: var(--v2-text-2); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .ses-sicon svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ses-sinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .ses-stitle { font-size: var(--v2-fs-sm); font-weight: var(--v2-fw-medium); color: var(--v2-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -409,20 +407,20 @@ onMounted(async () => {
 .ses-help:hover { color: var(--v2-text-2); }
 .ses-help .el-icon { font-size: 14px; }
 .ses-switch { position: relative; width: 28px; height: 16px; border-radius: 999px; background: var(--v2-surface-3); flex-shrink: 0; transition: background 0.15s; }
-.ses-switch.on { background: var(--v2-accent); }
+.ses-switch.on { background: var(--v2-signal); }
 .ses-switch-knob { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--v2-text-3); transition: transform 0.15s, background 0.15s; }
-.ses-switch.on .ses-switch-knob { transform: translateX(12px); background: #fff; }
+.ses-switch.on .ses-switch-knob { transform: translateX(12px); background: var(--v2-on-signal); }
 .ses-chat { display: flex; flex-direction: column; gap: 20px; }
 .ses-bubble { max-width: 92%; display: flex; flex-direction: column; gap: 5px; }
 .ses-bubble.is-user { align-self: flex-end; }
 .ses-bubble.is-bot { align-self: flex-start; }
 .ses-role { font-size: var(--v2-fs-xs); font-weight: var(--v2-fw-semibold); color: var(--v2-text-3); }
 .ses-bubble.is-user .ses-role { text-align: right; }
-.ses-bubble-c { position: relative; padding: 12px 16px; padding-right: 38px; border: 1px solid transparent; border-radius: var(--v2-r); font-size: var(--v2-fs-sm); line-height: 1.6; white-space: normal; word-break: break-word; }
-.ses-bubble.is-user .ses-bubble-c { background: var(--v2-selected-bg); color: var(--v2-text); border-bottom-right-radius: 3px; }
-.ses-bubble.is-bot .ses-bubble-c { background: var(--v2-surface-2); border-color: var(--v2-surface-3); color: var(--v2-text); border-bottom-left-radius: 3px; }
+.ses-bubble-c { position: relative; padding: 12px 16px; padding-right: 38px; border: none; border-radius: var(--v2-r); font-size: var(--v2-fs-sm); line-height: 1.6; white-space: normal; word-break: break-word; }
+.ses-bubble.is-user .ses-bubble-c { background: var(--v2-selected-bg); color: var(--v2-text); border-bottom-right-radius: 4px; }
+.ses-bubble.is-bot .ses-bubble-c { background: var(--v2-control-bg); box-shadow: var(--v2-control-shadow); color: var(--v2-text); border-bottom-left-radius: 4px; }
 .ses-image { display: block; max-width: 100%; max-height: 480px; margin: 8px 0; border-radius: 8px; object-fit: contain; background: var(--v2-surface-3); }
-.ses-image-error { display: inline-flex; align-items: center; margin: 8px 0; padding: 8px 10px; border: 1px dashed var(--v2-surface-3); border-radius: 6px; color: var(--v2-text-3); font-size: var(--v2-fs-xs); }
+.ses-image-error { display: inline-flex; align-items: center; margin: 8px 0; padding: 8px 10px; border: none; border-radius: var(--v2-r-sm); background: var(--v2-surface-2); color: var(--v2-text-3); font-size: var(--v2-fs-xs); }
 .ses-copy { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; border: none; background: transparent; color: var(--v2-text-3); border-radius: 6px; cursor: pointer; opacity: 0; transition: opacity 0.15s; }
 .ses-bubble-c:hover .ses-copy { opacity: 1; }
 .ses-copy:hover { background: var(--v2-surface-3); color: var(--v2-text); }

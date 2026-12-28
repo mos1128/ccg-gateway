@@ -525,7 +525,7 @@ const kpis = computed(() => {
       label: kpiFlipped.value ? t('dashboard.kpi.billedOutput') : t('dashboard.kpi.billedInput'),
       value: formatTokens(kpiFlipped.value ? output : input),
       color: '',
-      borderColor: 'var(--v2-accent)',
+      borderColor: 'var(--v2-signal)',
       icon: 'token',
       flippable: true
     },
@@ -534,7 +534,7 @@ const kpis = computed(() => {
       label: kpiFlipped.value ? t('dashboard.kpi.cacheCreate') : t('dashboard.kpi.cacheRead'),
       value: formatTokens(kpiFlipped.value ? cacheCreation : cacheRead),
       color: '',
-      borderColor: 'var(--v2-chart-purple)',
+      borderColor: 'var(--v2-info)',
       icon: 'cache',
       flippable: true
     },
@@ -552,7 +552,7 @@ const kpis = computed(() => {
       label: t('dashboard.kpi.requests'),
       value: reqs.toLocaleString(),
       color: '',
-      borderColor: 'var(--v2-chart-cyan)',
+      borderColor: 'var(--v2-text-3)',
       icon: 'request',
       flippable: false
     },
@@ -584,7 +584,13 @@ const dimTabs = computed<{ id: 'provider' | 'model'; label: string }[]>(() => [
   { id: 'model', label: t('dashboard.chart.model') }
 ])
 
-const PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', 'var(--v2-chart-purple)', 'var(--v2-chart-cyan)', '#f97316', '#ec4899', '#14b8a6', '#6366f1']
+const PALETTE_LIGHT = ['#10b981', '#0ea5e9', '#f59e0b', '#f43f5e', '#14b8a6', '#fb923c', '#38bdf8', '#84cc16', '#ec4899', '#0284c7']
+const PALETTE_DARK = ['#2dd4bf', '#38bdf8', '#fbbf24', '#fb7185', '#34d399', '#fb923c', '#22d3ee', '#a3e635', '#f472b6', '#60a5fa']
+const CHART_PALETTE_VARS = Array.from({ length: 10 }, (_, i) => `--v2-chart-${i + 1}`)
+const chartPalette = computed(() => {
+  const fallback = isDark.value ? PALETTE_DARK : PALETTE_LIGHT
+  return CHART_PALETTE_VARS.map((name, i) => cssVar(name) || fallback[i])
+})
 
 /** 后端统计里没有模型时的占位分组名（聚合键，固定在数据里），仅展示时翻译 */
 const UNKNOWN_MODEL_GROUP = '未知模型'
@@ -596,10 +602,6 @@ const isDark = computed(() => themeStore.theme === 'dark')
 function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 }
-function chartColor(value: string) {
-  if (!value.startsWith('var(')) return value
-  return cssVar(value.slice(4, -1)) || value
-}
 
 const ct = computed(() => {
   const axis = isDark.value ? cssVar('--v2-surface-2') : cssVar('--v2-surface-3')
@@ -607,8 +609,8 @@ const ct = computed(() => {
     axis,
     label: cssVar('--v2-text-3'),
     split: axis,
-    tipBg: cssVar('--v2-surface'),
-    tipBorder: cssVar('--v2-surface-3'),
+    tipBg: cssVar('--v2-pop-bg') || cssVar('--v2-surface-solid'),
+    tipBorder: 'transparent',
     tipText: cssVar('--v2-text-3'),
     tipTitle: cssVar('--v2-text')
   }
@@ -685,7 +687,7 @@ const chartOption = computed(() => {
   const isTokens = metricMode.value === 'tokens'
   const isBar = isTokens
   const groupKey = dimMode.value === 'provider' ? 'provider_name' : 'model_id'
-  const palette = PALETTE.map(chartColor)
+  const palette = chartPalette.value
 
   const totals = new Map<string, number>()
   advancedStats.value.forEach((s) => {
@@ -797,6 +799,7 @@ const chartOption = computed(() => {
       axisPointer: { type: isBar ? 'shadow' : 'line' },
       backgroundColor: c.tipBg,
       borderColor: c.tipBorder,
+      borderWidth: 0,
       textStyle: { color: c.tipText, fontFamily: CHART_FONT, fontSize: 13, fontWeight: 500 },
       position: (point: any, _params: any, _dom: any, _rect: any, size: any) => {
         const x = point[0]
@@ -993,11 +996,12 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
   flex-shrink: 0;
-  background: var(--v2-surface-2);
+  background: var(--v2-control-bg);
+  box-shadow: var(--v2-control-shadow);
 }
 .cli-icon {
   width: 13px;
@@ -1096,9 +1100,9 @@ onMounted(async () => {
   align-items: flex-start;
   gap: 8px;
   padding: 10px 12px;
-  border-left: 2px solid var(--v2-accent);
-  border-radius: 4px;
-  background: var(--v2-surface-2);
+  border-left: 2px solid var(--v2-signal);
+  border-radius: var(--v2-r-sm);
+  background: var(--v2-hover-wash);
   color: var(--v2-text-2);
   font-size: var(--v2-fs-sm);
   line-height: 1.5;
@@ -1186,46 +1190,26 @@ onMounted(async () => {
   .chart-wrap { height: 260px; }
 }
 
-/* KPI 与刷新指示器新增样式 */
+/* KPI 与刷新指示器样式 */
 .v2-kpi {
-  background: var(--v2-surface);
-  border: 1px solid rgba(0, 0, 0, 0.045);
-  border-radius: var(--v2-r);
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  box-shadow: none;
   position: relative;
   overflow: hidden;
   min-height: 94px;
-}
-html.dark .v2-kpi {
-  border-color: rgba(255, 255, 255, 0.04);
-}
-
-.v2-kpi::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 3px;
-  background: var(--kpi-accent, var(--v2-surface-3));
-}
-
-.v2-kpi.kpi-flippable::before {
-  opacity: 0.18;
 }
 
 .kpi-refresh-progress {
   position: absolute;
   z-index: 1;
-  top: 0;
+  bottom: 0;
   left: 0;
   width: 100%;
-  height: 3px;
-  background: var(--kpi-accent);
+  height: 2px;
+  background: var(--v2-signal);
+  opacity: 0.72;
   transform: scaleX(0);
   transform-origin: left center;
   animation: kpi-refresh-fill var(--refresh-duration) linear forwards;
@@ -1292,10 +1276,10 @@ html.dark .v2-kpi {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--kpi-accent) 10%, var(--v2-surface-2));
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  opacity: 0.82;
 }
 
 .v2-kpi-value {
@@ -1320,18 +1304,19 @@ html.dark .v2-kpi {
   align-items: center;
   gap: 6px;
   font-size: var(--v2-fs-xs);
-  color: var(--v2-text-3);
-  padding: 4px 10px 4px 8px;
+  color: var(--v2-text-2);
+  padding: 5px 11px 5px 9px;
   border-radius: 999px;
-  background: var(--v2-surface-2);
-  transition: all 0.3s ease;
+  background: var(--v2-control-bg);
+  box-shadow: var(--v2-control-shadow);
+  transition: background 0.18s ease, color 0.18s ease;
   position: relative;
   overflow: hidden;
   cursor: pointer;
   user-select: none;
 }
 .refresh-indicator:hover {
-  background: var(--v2-surface-3);
+  background: var(--v2-hover-wash);
   color: var(--v2-text);
 }
 .indicator-ring-wrap {
@@ -1405,27 +1390,27 @@ html.dark .v2-kpi {
   margin: 0 !important;
 }
 
-/* 自定义 Element Plus 日期选择器样式，使其融入 V2 极简设计 */
+/* 自定义 Element Plus 日期选择器样式，融入晨雾玻璃设计 */
 :deep(.v2-date-picker.el-range-editor) {
-  border: 1px solid transparent !important;
-  background-color: var(--v2-surface) !important;
+  border: none !important;
+  background-color: var(--v2-control-bg) !important;
   border-radius: var(--v2-r) !important;
-  box-shadow: none !important;
-  height: 32px !important; /* 使其高度更精致 */
+  box-shadow: var(--v2-control-shadow) !important;
+  height: 32px !important;
   width: 280px !important;
-  padding: 0 16px !important; /* 加宽内边距 */
+  padding: 0 14px !important;
   align-items: center !important;
-  transition: none !important;
+  transition: box-shadow 0.16s ease !important;
 }
 :deep(.v2-date-picker.el-range-editor:hover) {
-  background-color: var(--v2-surface) !important;
+  background-color: var(--v2-control-bg) !important;
   border-color: transparent !important;
-  box-shadow: none !important;
+  box-shadow: var(--v2-control-hover-shadow) !important;
 }
 :deep(.v2-date-picker.is-active) {
   border-color: transparent !important;
-  background-color: var(--v2-surface) !important;
-  box-shadow: none !important;
+  background-color: var(--v2-control-bg) !important;
+  box-shadow: var(--v2-control-focus-shadow) !important;
 }
 :deep(.v2-date-picker .el-range-input) {
   background-color: transparent !important;

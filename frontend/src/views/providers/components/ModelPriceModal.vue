@@ -434,20 +434,20 @@ onUnmounted(() => {
 .mp-actions { display: flex; align-items: center; gap: 8px; }
 .mp-search { width: 200px; height: 28px; }
 .mp-hint { margin: 10px 0 14px; font-size: var(--v2-fs-xs); color: var(--v2-text-3); line-height: 1.5; }
-.mp-editor { display: flex; flex-direction: column; gap: 10px; padding: 12px; margin-bottom: 12px; border: 1px solid var(--v2-surface-3); border-radius: var(--v2-r); background: var(--v2-surface-2); }
+.mp-editor { display: flex; flex-direction: column; gap: 10px; padding: 14px; margin-bottom: 14px; border: none; border-radius: var(--v2-r); background: var(--v2-surface-2); }
 .mp-editor-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mp-editor-pattern { flex: 1; min-width: 220px; }
 .mp-editor-alias { flex: 1; min-width: 240px; }
 .mp-editor-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-.mp-seg { display: inline-flex; padding: 2px; border-radius: var(--v2-r-sm); background: var(--v2-surface); border: 1px solid var(--v2-surface-3); }
-.mp-seg-btn { border: 0; background: transparent; color: var(--v2-text-2); font-size: var(--v2-fs-xs); padding: 4px 10px; border-radius: calc(var(--v2-r-sm) - 2px); cursor: pointer; }
-.mp-seg-btn.active { background: var(--v2-accent); color: #fff; }
+.mp-seg { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--v2-track-bg); border: none; }
+.mp-seg-btn { border: 0; background: transparent; color: var(--v2-text-2); font-size: var(--v2-fs-xs); font-weight: var(--v2-fw-medium); padding: 4px 11px; border-radius: 999px; cursor: pointer; transition: background 0.15s, color 0.15s; }
+.mp-seg-btn.active { background: var(--v2-signal); color: var(--v2-on-signal); font-weight: var(--v2-fw-semibold); }
 .mp-price-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .mp-price-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--v2-fs-xs); color: var(--v2-text-2); }
-.mp-table-card { flex: 1; min-height: 120px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--v2-surface-3); border-radius: var(--v2-r); }
+.mp-table-card { flex: 1; min-height: 120px; display: flex; flex-direction: column; overflow: hidden; border: none; border-radius: var(--v2-r); background: var(--v2-surface-solid); box-shadow: 0 0 0 1px var(--v2-surface-3); }
 .mp-table-scroll { flex: 1; overflow: auto; }
 .mp-table-scroll .v2-table { table-layout: fixed; }
-.mp-table-scroll thead th { position: sticky; top: 0; z-index: 1; }
+.mp-table-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--v2-table-head-bg); }
 .mp-table-scroll .v2-table th,
 .mp-table-scroll .v2-table td { padding: 12px 14px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-table-scroll .v2-table .mp-col-name { text-align: left; }

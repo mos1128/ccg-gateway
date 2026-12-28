@@ -25,25 +25,14 @@
       </div>
       <div class="v2-field">
         <label class="v2-label">{{ t('prompts.content') }} <span class="req">*</span></label>
-        <div class="v2-file-editor">
-          <div class="v2-file-editor-header">
-            <div class="v2-file-editor-title">
-              <svg class="file-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                <polyline points="14 2 14 8 20 8"/>
-              </svg>
-              <span class="v2-file-editor-name">prompt.md</span>
-            </div>
-          </div>
-          <div class="v2-file-editor-body">
-            <V2CodeEditor
-              v-model="form.content"
-              class="prompt-content-editor"
-              rows="16"
-              :placeholder="t('prompts.contentPlaceholder')"
-            />
-          </div>
-        </div>
+        <V2FileEditor
+          v-model="form.content"
+          filename="prompt.md"
+          :rows="16"
+          :placeholder="t('prompts.contentPlaceholder')"
+          height="344px"
+          resizable
+        />
       </div>
     </V2Drawer>
   </div>
@@ -52,7 +41,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import V2Drawer from '@/components/V2Drawer.vue'
-import V2CodeEditor from '@/components/V2CodeEditor.vue'
+import V2FileEditor from '@/components/V2FileEditor.vue'
 import ConfigCard from '@/components/ConfigCard.vue'
 import { confirm } from '@/utils/confirm'
 import { notify } from '@/utils/notification'
@@ -156,7 +145,3 @@ async function handleDelete(prompt: Prompt) {
 
 onMounted(fetchList)
 </script>
-
-<style scoped>
-.prompt-content-editor { resize: vertical; overflow: hidden; }
-</style>
