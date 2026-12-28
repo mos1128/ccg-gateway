@@ -26,7 +26,9 @@
 - 技术栈为 Vue 3、TypeScript、Pinia、Vue Router 和 Element Plus；新增组件使用 `<script setup lang="ts">`，保持 TypeScript strict，不用 `any` 逃避类型检查。
 - 前端通过 `frontend/src/api/tauri-bridge.ts` 调用 Tauri IPC。页面和组件不得直接写 `invoke`，请求统一封装在 `frontend/src/api/`。
 - 跨层类型优先复用 `frontend/src/types/models.ts`；共享状态放 Store，页面私有状态留在页面或页面级组件。
-- 页面沿用 `V2Layout.vue` 的布局、设计变量和 `.v2-*` 基础样式；已有组件能满足需求时直接复用，不新增平行设计体系。
+- 样式令牌单一真源：所有亮/暗色配色、阴影、毛玻璃、控件高度（`--v2-control-h`，页面 `32px` / 抽屉 `38px`）、代码高亮（`--v2-tok-*`）和图表色板（`--v2-chart-*`）统一维护在 `V2Layout.vue` 的 `:root` 与 `html.dark`。页面和组件只引用 `var(--v2-*)` 与 `.v2-*` 基元，禁止硬编码主题色、重复写 `html.dark` 覆写或新增平行设计体系。
+- 禁止在 `<style scoped>` 中使用 `:global(html.dark) .xxx`（Vue 编译器会错误产出裸 `html.dark { ... }` 污染文档根元素）；亮暗差异一律通过 `V2Layout.vue` 的 CSS 变量表达。
+- 通用交互组件直接复用：抽屉用 `V2Drawer`、下拉用 `AppSelect`、确认框用 `AppConfirm`、多行配置/代码编辑框统一用 `V2FileEditor`（通过 `height` / `minHeight` / `resizable` / `fill` 传参控高，禁止用父组件 scoped class 穿透覆盖内部编辑器高度）。
 
 ## 四、变更与验证
 

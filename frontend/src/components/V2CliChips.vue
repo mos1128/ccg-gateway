@@ -55,15 +55,6 @@ import type { AgentFeatureName, AgentIcon, CliType, CliFlags } from '@/types/mod
 import CliBrandIcon from '@/components/CliBrandIcon.vue'
 import { useAgentStore } from '@/stores/agents'
 
-const AGENT_CHIP_BRANDS: Record<string, { light: string; dark: string }> = {
-  claude_code: { light: '#c4623f', dark: '#e89a7e' },
-  codex: { light: '#0e8366', dark: '#34d399' },
-  kimi_code: { light: '#256eb8', dark: '#60a5fa' },
-  antigravity: { light: '#2c6ed5', dark: '#7eb2ff' },
-  workbuddy: { light: '#008f6b', dark: '#2dd4bf' },
-  omp: { light: '#8248c8', dark: '#c084fc' },
-}
-
 function parseHexRgb(color?: string | null): [number, number, number] | null {
   if (!color || !/^#[0-9a-fA-F]{6}$/.test(color)) return null
   return [
@@ -79,21 +70,76 @@ function isChromaticHex(color?: string | null): color is string {
   return Math.max(rgb[0], rgb[1], rgb[2]) - Math.min(rgb[0], rgb[1], rgb[2]) >= 36
 }
 
-function extractChipBrandStyle(id: string, icon?: AgentIcon | null): Record<string, string> | undefined {
-  const preset = AGENT_CHIP_BRANDS[id]
-  if (preset) {
-    return {
-      '--v2-chip-brand-light': preset.light,
-      '--v2-chip-brand-dark': preset.dark,
-    }
+function rgbToHex(r: number, g: number, b: number): string {
+  return `#${[r, g, b]
+    .map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0'))
+    .join('')}`
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255
+  const gn = g / 255
+  const bn = b / 255
+  const max = Math.max(rn, gn, bn)
+  const min = Math.min(rn, gn, bn)
+  const l = (max + min) / 2
+  if (max === min) return [0, 0, l]
+  const d = max - min
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+  const h = max === rn
+    ? (gn - bn) / d + (gn < bn ? 6 : 0)
+    : max === gn
+      ? (bn - rn) / d + 2
+      : (rn - gn) / d + 4
+  return [h * 60, s, l]
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const c = (1 - Math.abs(2 * l - 1)) * s
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1))
+  const m = l - c / 2
+  let r = 0
+  let g = 0
+  let b = 0
+  if (h < 60) {
+    r = c; g = x
+  } else if (h < 120) {
+    r = x; g = c
+  } else if (h < 180) {
+    g = c; b = x
+  } else if (h < 240) {
+    g = x; b = c
+  } else if (h < 300) {
+    r = x; b = c
+  } else {
+    r = c; b = x
   }
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255]
+}
+
+function deriveChipBrandPair(hex: string): { light: string; dark: string } {
+  const rgb = parseHexRgb(hex)!
+  const [h, s] = rgbToHsl(...rgb)
+  const brightHue = h >= 45 && h <= 190
+  const lightL = brightHue ? 0.30 : 0.44
+  const darkL = brightHue ? 0.54 : 0.70
+  const lightS = Math.min(0.76, Math.max(0.48, s))
+  const darkS = Math.min(0.84, Math.max(0.55, s))
+  return {
+    light: rgbToHex(...hslToRgb(h, lightS, lightL)),
+    dark: rgbToHex(...hslToRgb(h, darkS, darkL)),
+  }
+}
+
+function extractChipBrandStyle(icon?: AgentIcon | null): Record<string, string> | undefined {
   const gradHex = icon?.linear_gradient?.find((stop) => isChromaticHex(stop.color))?.color
   const pathHex = icon?.paths?.find((path) => isChromaticHex(path.fill))?.fill
   const hex = gradHex || pathHex
   if (!hex) return undefined
+  const { light, dark } = deriveChipBrandPair(hex)
   return {
-    '--v2-chip-brand-light': hex,
-    '--v2-chip-brand-dark': hex,
+    '--v2-chip-brand-light': light,
+    '--v2-chip-brand-dark': dark,
   }
 }
 
@@ -128,7 +174,7 @@ const tabs = computed(() => (props.feature
 ).map((agent) => ({
   id: agent.id,
   label: agent.name,
-  chipStyle: extractChipBrandStyle(agent.id, agent.icon),
+  chipStyle: extractChipBrandStyle(agent.icon),
   darkIcon: isDarkAgentIcon(agent.icon),
 })))
 
