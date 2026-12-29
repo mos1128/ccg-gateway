@@ -46,9 +46,9 @@
 
           <template v-else-if="store.phase === 'available' && store.latest">
             <div class="update-found">
-              <div class="update-found-title">{{ t('updater.foundVersion', { version: `v${store.latest.version}` }) }}</div>
+              <div class="update-found-title">{{ t('updater.foundVersion', { version: store.latest.version }) }}</div>
               <div class="update-found-meta">
-                {{ t('updater.currentVersion', { version: `v${store.currentVersion}` }) }}
+                {{ t('updater.currentVersion', { version: store.currentVersion }) }}
                 <span v-if="sourceLabel"> · {{ sourceLabel }}</span>
               </div>
             </div>
