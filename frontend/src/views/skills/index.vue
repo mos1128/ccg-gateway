@@ -144,13 +144,16 @@ import { confirm } from '@/utils/confirm'
 import { notify } from '@/utils/notification'
 import { getErrorMessage } from '@/utils/error'
 import { skillsApi } from '@/api/skills'
-import type { CliType, SkillRepo, DiscoverableSkill, InstalledSkill, SkillFavoriteItem } from '@/types/models'
+import { useAgentStore } from '@/stores/agents'
+import type { CliType, SkillRepo, DiscoverableSkill, InstalledSkill, SkillFavoriteItem, SkillSharedDirGroup } from '@/types/models'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const agentStore = useAgentStore()
 
 const activeTab = ref<'skills' | 'repos' | 'favorites'>('skills')
 
 const installedList = ref<InstalledSkill[]>([])
+const sharedGroups = ref<SkillSharedDirGroup[]>([])
 const loadingInstalled = ref(false)
 const loadingInstalledOperation = ref(false)
 const installingSkillId = ref<string | null>(null)
@@ -206,8 +209,27 @@ async function fetchFavorites() {
     loadingFavorites.value = false
   }
 }
+async function fetchSharedGroups() {
+  try {
+    sharedGroups.value = await skillsApi.getSharedGroups()
+  } catch {
+    sharedGroups.value = []
+  }
+}
+function getSharedGroupsForCli(cliType: CliType): SkillSharedDirGroup[] {
+  return sharedGroups.value.filter(group => group.cli_types.includes(cliType))
+}
+function formatSharedGroupSummary(groups: SkillSharedDirGroup[]): { dir: string; agents: string } {
+  const dirs = [...new Set(groups.map(group => group.directory))]
+  const agentIds = [...new Set(groups.flatMap(group => group.cli_types))]
+  const sep = locale.value.startsWith('zh') ? '、' : ', '
+  return {
+    dir: dirs.join(', '),
+    agents: agentIds.map(id => agentStore.get(id)?.name || id).join(sep)
+  }
+}
 async function refreshInstallationState() {
-  await Promise.all([fetchInstalled(), fetchFavorites(), fetchRepos()])
+  await Promise.all([fetchInstalled(), fetchFavorites(), fetchRepos(), fetchSharedGroups()])
 }
 async function refreshCurrentRepoSkillsIfNeeded(repoName?: string) {
   if (!currentRepo.value) return
@@ -260,11 +282,30 @@ function handleBackToRepos() {
   skillSearchQuery.value = ''
 }
 async function handleCliToggle(skill: InstalledSkill, cliType: CliType, enabled: boolean) {
+  const matchedGroups = getSharedGroupsForCli(cliType)
+  if (!enabled && matchedGroups.length > 0) {
+    const summary = formatSharedGroupSummary(matchedGroups)
+    try {
+      await confirm(
+        t('skills.confirm.disableSharedMsg', {
+          name: skill.name,
+          dir: summary.dir,
+          agents: summary.agents,
+        }),
+        t('skills.confirm.disableSharedTitle'),
+      )
+    } catch {
+      return
+    }
+  }
   loadingInstalledOperation.value = true
   try {
-    await skillsApi.toggleCli(skill.id, cliType, enabled)
-    if (skill.cli_flags) skill.cli_flags[cliType] = enabled
-    notify(t('skills.msg.updated'))
+    skill.cli_flags = await skillsApi.toggleCli(skill.id, cliType, enabled)
+    if (matchedGroups.length > 0) {
+      notify(t(enabled ? 'skills.msg.enabledShared' : 'skills.msg.disabledShared', formatSharedGroupSummary(matchedGroups)))
+    } else {
+      notify(t('skills.msg.updated'))
+    }
   } catch (error: any) {
     notify(getErrorMessage(error, t('skills.msg.updateFailed')), 'error')
     await fetchInstalled()
@@ -402,6 +443,7 @@ async function handleRemoveRepo(repo: SkillRepo) {
 
 onMounted(() => {
   fetchInstalled()
+  fetchSharedGroups()
   fetchRepos()
   fetchFavorites()
 })

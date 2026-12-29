@@ -336,21 +336,45 @@ pub fn expand_home_path(path: &str) -> String {
 
 /// 将绝对路径收缩为 ~ 开头的相对路径
 pub fn shrink_home_path(path: &str) -> String {
-    let home = dirs::home_dir().unwrap_or_default();
-    let home_str = home.to_string_lossy();
-    let path_normalized = path.replace('\\', "/");
-    let home_normalized = home_str.replace('\\', "/");
+    let Some(home) = dirs::home_dir() else {
+        return path.to_string();
+    };
+    shrink_home_path_with_home(path, &home)
+}
 
-    if path_normalized.starts_with(&home_normalized) {
-        let remaining = &path_normalized[home_normalized.len()..];
-        if remaining.is_empty() {
-            "~".to_string()
-        } else {
-            format!("~{}", remaining)
-        }
-    } else {
-        path.to_string()
+fn shrink_home_path_with_home(path: &str, home: &std::path::Path) -> String {
+    let home_norm = home.to_string_lossy().replace('\\', "/");
+    let home_norm = home_norm.trim_end_matches('/');
+    if home_norm.is_empty() {
+        return path.to_string();
     }
+
+    let path_norm = path.replace('\\', "/");
+    let mut path_chars = path_norm.char_indices();
+    let mut home_chars = home_norm.chars();
+    let matched_end;
+
+    loop {
+        match (home_chars.next(), path_chars.next()) {
+            (None, Some((idx, '/'))) => {
+                matched_end = idx;
+                break;
+            }
+            (None, None) => return "~".to_string(),
+            (None, Some(_)) | (Some(_), None) => return path.to_string(),
+            (Some(hc), Some((_, pc))) => {
+                #[cfg(windows)]
+                let same = pc.to_lowercase().eq(hc.to_lowercase());
+                #[cfg(not(windows))]
+                let same = pc == hc;
+                if !same {
+                    return path.to_string();
+                }
+            }
+        }
+    }
+
+    format!("~{}", &path_norm[matched_end..])
 }
 
 impl Default for Config {
@@ -409,5 +433,51 @@ fn host_with_ipv6_brackets(host: &str) -> String {
         format!("[{}]", host)
     } else {
         host.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn shrink_home_path_respects_directory_boundaries_and_trailing_slashes() {
+        let home = Path::new("C:\\Users\\mos");
+        assert_eq!(shrink_home_path_with_home("C:\\Users\\mos", home), "~");
+        assert_eq!(
+            shrink_home_path_with_home("C:\\Users\\mos\\.claude", home),
+            "~/.claude"
+        );
+        assert_eq!(
+            shrink_home_path_with_home("C:/Users/mos/.claude", Path::new("C:\\Users\\mos\\")),
+            "~/.claude"
+        );
+        assert_eq!(
+            shrink_home_path_with_home("C:\\Users\\mos-backup\\.claude", home),
+            "C:\\Users\\mos-backup\\.claude"
+        );
+        assert_eq!(
+            shrink_home_path_with_home("/Users/mos2/.claude", Path::new("/Users/mos")),
+            "/Users/mos2/.claude"
+        );
+        assert_eq!(
+            shrink_home_path_with_home("/etc/hosts", Path::new("/")),
+            "/etc/hosts"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shrink_home_path_matches_case_insensitively_on_windows() {
+        let home = Path::new("C:\\Users\\mos");
+        assert_eq!(
+            shrink_home_path_with_home("c:\\users\\mos\\.claude", home),
+            "~/.claude"
+        );
+        assert_eq!(
+            shrink_home_path_with_home("c:\\USERS\\MOS", home),
+            "~"
+        );
     }
 }

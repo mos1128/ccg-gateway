@@ -97,7 +97,7 @@ impl DatabaseSchema {
     /// 获取当前主数据库 Schema
     pub fn current() -> Self {
         Self {
-            version: 47,
+            version: 48,
             tables: Self::define_main_tables(),
             indexes: Vec::new(),
         }
@@ -1087,6 +1087,12 @@ impl DatabaseSchema {
                         data_type: "TEXT".to_string(),
                         nullable: false,
                         default_value: None,
+                    },
+                    ColumnDefinition {
+                        name: "write_mode".to_string(),
+                        data_type: "TEXT".to_string(),
+                        nullable: false,
+                        default_value: Some("'overwrite'".to_string()),
                     },
                     ColumnDefinition {
                         name: "updated_at".to_string(),

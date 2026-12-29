@@ -32,7 +32,62 @@
           :placeholder="t('prompts.contentPlaceholder')"
           height="344px"
           resizable
-        />
+        >
+          <template #meta>
+            <span
+              class="v2-pill"
+              :class="form.write_mode === 'overwrite' ? 'v2-pill-warn' : 'v2-pill-accent'"
+            >{{ t(form.write_mode === 'overwrite' ? 'prompts.writeMode.overwrite' : 'prompts.writeMode.merge') }}</span>
+          </template>
+        </V2FileEditor>
+      </div>
+      <div class="prompt-writemode-bar">
+        <div class="prompt-writemode-title">
+          <span>{{ t('prompts.writeModeTip.title') }}</span>
+          <el-tooltip
+            effect="light"
+            placement="top"
+            :offset="10"
+            :show-after="150"
+            :enterable="true"
+            popper-class="v2-profile-pop v2-scope"
+          >
+            <template #content>
+              <div class="profile-help">
+                <div class="tooltip-title">{{ t('prompts.writeModeTip.title') }}</div>
+                <div class="tooltip-item">
+                  <strong>{{ t('prompts.writeMode.merge') }}</strong>
+                  <span>{{ t('prompts.writeModeTip.mergeDesc') }}</span>
+                </div>
+                <div class="tooltip-item">
+                  <strong>{{ t('prompts.writeMode.overwrite') }}</strong>
+                  <span>{{ t('prompts.writeModeTip.overwriteDesc') }}</span>
+                </div>
+              </div>
+            </template>
+            <span class="v2-help">
+              <el-icon><InfoFilled /></el-icon>
+            </span>
+          </el-tooltip>
+        </div>
+        <div class="v2-seg prompt-writemode-seg">
+          <div
+            class="v2-seg-slider"
+            :style="{ transform: `translateX(${form.write_mode === 'merge' ? 0 : 1}00%)`, width: 'calc((100% - 8px) / 2)' }"
+          ></div>
+          <button
+            class="v2-seg-btn"
+            :class="{ active: form.write_mode === 'merge' }"
+            type="button"
+            @click="form.write_mode = 'merge'"
+          >{{ t('prompts.writeMode.merge') }}</button>
+          <button
+            class="v2-seg-btn"
+            :class="{ active: form.write_mode === 'overwrite' }"
+            type="button"
+            @click="form.write_mode = 'overwrite'"
+          >{{ t('prompts.writeMode.overwrite') }}</button>
+        </div>
       </div>
     </V2Drawer>
   </div>
@@ -40,6 +95,7 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import { InfoFilled } from '@element-plus/icons-vue'
 import V2Drawer from '@/components/V2Drawer.vue'
 import V2FileEditor from '@/components/V2FileEditor.vue'
 import ConfigCard from '@/components/ConfigCard.vue'
@@ -47,7 +103,7 @@ import { confirm } from '@/utils/confirm'
 import { notify } from '@/utils/notification'
 import { getErrorMessage } from '@/utils/error'
 import { promptsApi } from '@/api/prompts'
-import type { CliType, Prompt } from '@/types/models'
+import type { CliType, Prompt, PromptWriteMode } from '@/types/models'
 
 const { t } = useI18n()
 
@@ -66,7 +122,11 @@ const showDialog = computed({
   }
 })
 
-const form = ref({ name: '', content: '' })
+const form = ref<{ name: string; content: string; write_mode: PromptWriteMode }>({
+  name: '',
+  content: '',
+  write_mode: 'merge'
+})
 
 function contentPreview(content: string): string {
   return content.replace(/\s+/g, ' ').trim().slice(0, 60)
@@ -84,13 +144,13 @@ async function fetchList() {
 
 function handleAdd() {
   editingPrompt.value = null
-  form.value = { name: '', content: '' }
+  form.value = { name: '', content: '', write_mode: 'merge' }
   showAddDialog.value = true
 }
 
 function handleEdit(prompt: Prompt) {
   editingPrompt.value = prompt
-  form.value = { name: prompt.name, content: prompt.content }
+  form.value = { name: prompt.name, content: prompt.content, write_mode: prompt.write_mode || 'overwrite' }
 }
 
 async function handleSave() {
@@ -99,7 +159,11 @@ async function handleSave() {
     return
   }
   try {
-    const data = { name: form.value.name.trim(), content: form.value.content.trim() }
+    const data = {
+      name: form.value.name.trim(),
+      content: form.value.content.trim(),
+      write_mode: form.value.write_mode
+    }
     if (editingPrompt.value) {
       await promptsApi.update(editingPrompt.value.id, data)
       notify(t('prompts.updateSuccess'))
@@ -108,7 +172,7 @@ async function handleSave() {
       notify(t('prompts.addSuccess'))
     }
     showDialog.value = false
-    form.value = { name: '', content: '' }
+    form.value = { name: '', content: '', write_mode: 'merge' }
     await fetchList()
   } catch (error: any) {
     notify(getErrorMessage(error, t('common.operationFailed')), 'error')
@@ -145,3 +209,32 @@ async function handleDelete(prompt: Prompt) {
 
 onMounted(fetchList)
 </script>
+
+<style scoped>
+.prompt-writemode-bar {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: var(--v2-r);
+  border: none;
+  background: var(--v2-surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.prompt-writemode-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--v2-fs-sm);
+  font-weight: var(--v2-fw-medium);
+  color: var(--v2-text-2);
+}
+
+.prompt-writemode-seg .v2-seg-btn {
+  min-width: 82px;
+  padding: 4px 12px;
+  font-size: var(--v2-fs-xs);
+}
+</style>

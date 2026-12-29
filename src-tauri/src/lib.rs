@@ -568,6 +568,7 @@ pub fn run() {
             commands::skill_commands::reinstall_skill,
             commands::skill_commands::uninstall_skill,
             commands::skill_commands::get_installed_skills,
+            commands::skill_commands::get_skill_shared_groups,
             commands::skill_commands::toggle_skill_cli,
             commands::skill_commands::get_skill_favorites,
             commands::skill_commands::add_skill_favorite,

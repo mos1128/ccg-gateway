@@ -13,5 +13,14 @@ export default {
   updateFailed: 'Update failed',
   deleteFailed: 'Delete failed',
   deleteConfirm: 'Delete prompt "{name}"?',
-  deleteConfirmTitle: 'Confirm Delete'
+  deleteConfirmTitle: 'Confirm Delete',
+  writeMode: {
+    merge: 'Merge',
+    overwrite: 'Overwrite'
+  },
+  writeModeTip: {
+    title: 'Write Mode',
+    mergeDesc: 'Writes or updates only a comment-delimited managed block, keeping your existing handwritten content intact.',
+    overwriteDesc: 'Replaces the entire target file with this prompt (or the full customPrompt field for WorkBuddy).'
+  }
 }

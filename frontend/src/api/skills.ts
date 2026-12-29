@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { transformCliFlags } from '@/utils/cliFlags'
-import type { CliFlagItem, CliType, SkillRepo, SkillRepoCreate, DiscoverableSkill, InstalledSkill, SkillFavoriteItem } from '@/types/models'
+import type { CliFlagItem, CliFlags, CliType, SkillRepo, SkillRepoCreate, DiscoverableSkill, InstalledSkill, SkillFavoriteItem, SkillSharedDirGroup } from '@/types/models'
 
 // 后端返回的 cli_flags 格式
 type SkillCliFlagBackend = CliFlagItem
@@ -57,8 +57,13 @@ export const skillsApi = {
     return data.map(transformInstalledSkill)
   },
 
-  toggleCli: async (id: string, cliType: CliType, enabled: boolean): Promise<void> => {
-    await invoke('toggle_skill_cli', { id, cliType, enabled })
+  getSharedGroups: async (): Promise<SkillSharedDirGroup[]> => {
+    return await invoke<SkillSharedDirGroup[]>('get_skill_shared_groups')
+  },
+
+  toggleCli: async (id: string, cliType: CliType, enabled: boolean): Promise<CliFlags> => {
+    const flags = await invoke<SkillCliFlagBackend[]>('toggle_skill_cli', { id, cliType, enabled })
+    return transformCliFlags(flags)
   },
 
   // ==================== Skill 收藏 ====================

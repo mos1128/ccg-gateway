@@ -1008,6 +1008,7 @@ pub struct PromptPreset {
     pub id: i64,
     pub name: String,
     pub content: String,
+    pub write_mode: String,
     pub updated_at: i64,
 }
 
@@ -1022,6 +1023,7 @@ pub struct PromptResponse {
     pub id: i64,
     pub name: String,
     pub content: String,
+    pub write_mode: String,
     pub cli_flags: Vec<PromptCliFlag>,
 }
 
@@ -1029,6 +1031,8 @@ pub struct PromptResponse {
 pub struct PromptCreate {
     pub name: String,
     pub content: String,
+    #[serde(default)]
+    pub write_mode: Option<String>,
     pub enabled: Option<bool>,
     pub cli_flags: Option<Vec<PromptCliFlag>>,
 }
@@ -1037,6 +1041,8 @@ pub struct PromptCreate {
 pub struct PromptUpdate {
     pub name: Option<String>,
     pub content: Option<String>,
+    #[serde(default)]
+    pub write_mode: Option<String>,
     pub enabled: Option<bool>,
     pub cli_flags: Option<Vec<PromptCliFlag>>,
 }
@@ -1087,6 +1093,12 @@ pub struct DiscoverableSkill {
 pub struct SkillCliFlag {
     pub cli_type: String,
     pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillSharedDirGroup {
+    pub directory: String,
+    pub cli_types: Vec<String>,
 }
 
 // 已安装 Skill 响应

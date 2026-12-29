@@ -36,7 +36,9 @@ export default {
     reinstallMsg: '确定重装 "{name}"? (将更新为最新版本)',
     reinstallSkillMsg: '确定重装技能 "{name}"?',
     removeRepoTitle: '确认删除',
-    removeRepoMsg: '确定删除仓库 "{name}" 并卸载该仓库下所有已安装技能？'
+    removeRepoMsg: '确定删除仓库 "{name}" 并卸载该仓库下所有已安装技能？',
+    disableSharedTitle: '确认停用共用技能',
+    disableSharedMsg: '{agents} 共用目录 {dir}，关闭将同时停用这些 Agent 的 "{name}" 技能，是否继续？'
   },
   msg: {
     loadFailed: '加载失败',
@@ -50,6 +52,8 @@ export default {
     listRefreshed: '已获取最新列表',
     refreshFailed: '刷新失败',
     updated: '已更新',
+    enabledShared: '已启用（共用目录 {dir}，已同步至 {agents}）',
+    disabledShared: '已停用（共用目录 {dir}，已同步至 {agents}）',
     updateFailed: '更新失败',
     favorited: '已收藏',
     unfavorited: '已取消收藏',

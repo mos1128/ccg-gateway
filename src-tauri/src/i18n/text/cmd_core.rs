@@ -437,6 +437,18 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
             Lang::Zh => "Prompt 不存在",
             Lang::En => "Prompt not found",
         },
+        "err.prompt.invalid_write_mode" => match lang {
+            Lang::Zh => "无效的提示词写入模式: {}（仅支持 merge 或 overwrite）",
+            Lang::En => "Invalid prompt write mode: {} (expected merge or overwrite)",
+        },
+        "err.prompt.marker_invalid" => match lang {
+            Lang::Zh => "目标文件 {} 中的 CCG 提示词标记块损坏或重复，请手动检查后重试",
+            Lang::En => "Corrupted or duplicate CCG prompt markers in {}; please fix the file manually and retry",
+        },
+        "err.prompt.content_contains_marker" => match lang {
+            Lang::Zh => "提示词内容不能包含受管标记行（CCG-GATEWAY:PROMPT:START / END）",
+            Lang::En => "Prompt content must not contain managed marker tags (CCG-GATEWAY:PROMPT:START / END)",
+        },
         // update_commands.rs
         "err.update.network_failed" => match lang {
             Lang::Zh => "网络请求失败: {}",

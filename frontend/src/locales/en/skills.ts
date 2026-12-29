@@ -36,7 +36,9 @@ export default {
     reinstallMsg: 'Reinstall "{name}"? (will update to the latest version)',
     reinstallSkillMsg: 'Reinstall skill "{name}"?',
     removeRepoTitle: 'Confirm Delete',
-    removeRepoMsg: 'Delete repository "{name}" and uninstall all skills installed from it?'
+    removeRepoMsg: 'Delete repository "{name}" and uninstall all skills installed from it?',
+    disableSharedTitle: 'Confirm Disable Shared Skill',
+    disableSharedMsg: '{agents} share directory {dir}. Disabling will turn off "{name}" for all of them. Continue?'
   },
   msg: {
     loadFailed: 'Failed to load',
@@ -50,6 +52,8 @@ export default {
     listRefreshed: 'Latest list loaded',
     refreshFailed: 'Failed to refresh',
     updated: 'Updated',
+    enabledShared: 'Enabled (shared directory {dir}, synced to {agents})',
+    disabledShared: 'Disabled (shared directory {dir}, synced to {agents})',
     updateFailed: 'Failed to update',
     favorited: 'Added to Favorites',
     unfavorited: 'Removed from Favorites',

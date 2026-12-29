@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::models::SkillSharedDirGroup;
 
 // ==================== Skill 相关命令 ====================
 
@@ -564,7 +565,8 @@ async fn git_clone_repo(source: &str) -> Result<std::path::PathBuf> {
         source.to_string()
     };
 
-    let output = tokio::process::Command::new("git")
+    let mut command = tokio::process::Command::new("git");
+    command
         .args([
             "clone",
             "--depth",
@@ -572,6 +574,13 @@ async fn git_clone_repo(source: &str) -> Result<std::path::PathBuf> {
             &git_url,
             cache_dir.to_str().unwrap_or(""),
         ])
+        .env("GIT_TERMINAL_PROMPT", "0");
+    #[cfg(windows)]
+    {
+        // CREATE_NO_WINDOW: prevent console window flash in Windows GUI builds.
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command
         .output()
         .await
         .map_err(|e| crate::tr!("err.skill.git_spawn_failed", e))?;
@@ -1074,13 +1083,75 @@ pub async fn get_installed_skills(
     load_installed_skill_responses(db.inner()).await
 }
 
+fn normalize_skill_dir_key(path: &std::path::Path) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let trimmed = if normalized == "/" {
+        normalized.as_str()
+    } else {
+        normalized.trim_end_matches('/')
+    };
+    #[cfg(windows)]
+    {
+        trimmed.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        trimmed.to_string()
+    }
+}
+
+fn group_shared_skill_dirs(
+    agent_dirs: Vec<(String, Vec<std::path::PathBuf>)>,
+) -> Vec<SkillSharedDirGroup> {
+    let mut index_by_key: HashMap<String, usize> = HashMap::new();
+    let mut groups: Vec<SkillSharedDirGroup> = Vec::new();
+
+    for (cli_type, dirs) in agent_dirs {
+        for dir in dirs {
+            let key = normalize_skill_dir_key(&dir);
+            let idx = *index_by_key.entry(key).or_insert_with(|| {
+                let idx = groups.len();
+                groups.push(SkillSharedDirGroup {
+                    directory: crate::config::shrink_home_path(&dir.to_string_lossy()),
+                    cli_types: Vec::new(),
+                });
+                idx
+            });
+            if !groups[idx].cli_types.contains(&cli_type) {
+                groups[idx].cli_types.push(cli_type.clone());
+            }
+        }
+    }
+
+    groups
+        .into_iter()
+        .filter(|group| group.cli_types.len() > 1)
+        .collect()
+}
+
+async fn build_skill_shared_groups(db: &SqlitePool) -> Vec<SkillSharedDirGroup> {
+    let mut agent_dirs = Vec::new();
+    for cli_type in crate::services::agent::agent_ids_for_feature("skills") {
+        let dirs = get_skill_cli_dirs_async(db, cli_type).await;
+        agent_dirs.push((cli_type.to_string(), dirs));
+    }
+    group_shared_skill_dirs(agent_dirs)
+}
+
+#[tauri::command]
+pub async fn get_skill_shared_groups(
+    db: State<'_, SqlitePool>,
+) -> Result<Vec<SkillSharedDirGroup>> {
+    Ok(build_skill_shared_groups(db.inner()).await)
+}
+
 #[tauri::command]
 pub async fn toggle_skill_cli(
     db: State<'_, SqlitePool>,
     id: String,
     cli_type: String,
     enabled: bool,
-) -> Result<()> {
+) -> Result<Vec<SkillCliFlag>> {
     let directory = id;
     if enabled {
         sync_skill_to_cli_async(db.inner(), &directory, &cli_type).await?;
@@ -1088,7 +1159,7 @@ pub async fn toggle_skill_cli(
         remove_skill_from_cli_async(db.inner(), &directory, &cli_type).await?;
     }
 
-    Ok(())
+    Ok(build_skill_cli_flags(db.inner(), &directory).await)
 }
 
 // ==================== Skill 收藏命令 ====================
@@ -1411,5 +1482,39 @@ mod tests {
             &repo("skills", "anthropics/skills"),
             "other/pdf"
         ));
+    }
+
+    #[test]
+    fn shared_skill_groups_collect_only_directories_used_by_multiple_agents() {
+        let groups = group_shared_skill_dirs(vec![
+            (
+                "codex".to_string(),
+                vec![std::path::PathBuf::from("/home/u/.agents/skills")],
+            ),
+            (
+                "opencode".to_string(),
+                vec![std::path::PathBuf::from("/home/u/.agents/skills/")],
+            ),
+            (
+                "claude_code".to_string(),
+                vec![std::path::PathBuf::from("/home/u/.claude/skills")],
+            ),
+            (
+                "codex".to_string(),
+                vec![std::path::PathBuf::from("/home/u/.agents/skills")],
+            ),
+        ]);
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].cli_types, vec!["codex", "opencode"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalize_skill_dir_key_handles_windows_separators_and_case() {
+        assert_eq!(
+            normalize_skill_dir_key(std::path::Path::new("C:\\Users\\Mos\\.agents\\skills\\")),
+            normalize_skill_dir_key(std::path::Path::new("c:/users/mos/.agents/skills"))
+        );
     }
 }

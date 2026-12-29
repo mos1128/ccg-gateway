@@ -682,10 +682,13 @@ export interface McpUpdate {
 }
 
 // Prompt types
+export type PromptWriteMode = 'merge' | 'overwrite'
+
 export interface Prompt {
   id: number
   name: string
   content: string
+  write_mode: PromptWriteMode
   enabled: boolean
   cli_flags: CliFlags
 }
@@ -693,6 +696,7 @@ export interface Prompt {
 export interface PromptCreate {
   name: string
   content: string
+  write_mode?: PromptWriteMode
   enabled?: boolean
   cli_flags?: CliFlagItem[]
 }
@@ -700,6 +704,7 @@ export interface PromptCreate {
 export interface PromptUpdate {
   name?: string
   content?: string
+  write_mode?: PromptWriteMode
   enabled?: boolean
   cli_flags?: CliFlagItem[]
 }
@@ -740,6 +745,11 @@ export interface InstalledSkill {
   can_favorite: boolean
   favorite_key: string | null
   market_display: string
+}
+
+export interface SkillSharedDirGroup {
+  directory: string
+  cli_types: CliType[]
 }
 
 export interface SkillFavoriteItem {
