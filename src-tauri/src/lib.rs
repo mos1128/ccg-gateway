@@ -266,7 +266,7 @@ pub fn run() {
                 crate::i18n::init_from_db(&db).await;
 
                 let startup_settings = sqlx::query_as::<_, db::models::GatewaySettings>(
-                    "SELECT debug_log, log_detail_mode, launch_on_startup, silent_startup, minimize_to_tray_on_close, gateway_host, gateway_port, window_width, window_height, update_auto_check, update_accel_enabled, update_accel_prefix FROM gateway_settings WHERE id = 1",
+                    "SELECT debug_log, log_detail_mode, launch_on_startup, silent_startup, minimize_to_tray_on_close, gateway_host, gateway_port, window_width, window_height, update_auto_check, update_accel_enabled, update_accel_prefix, max_request_body_mb FROM gateway_settings WHERE id = 1",
                 )
                 .fetch_one(&db)
                 .await
@@ -283,6 +283,7 @@ pub fn run() {
                     update_auto_check: 1,
                     update_accel_enabled: 1,
                     update_accel_prefix: "https://gh-proxy.com/".to_string(),
+                    max_request_body_mb: config::DEFAULT_MAX_REQUEST_BODY_MB,
                 });
 
                 let config = base_config.clone().with_stored_server(

@@ -149,7 +149,8 @@ export default {
     official_credential_write_failed: 'Agent {agent_id} 官方凭证写入失败: {error}',
     config_patch_failed: 'Agent {agent_id} 配置写入失败: {error}',
     scheduled_task_failed: '定时任务 {task} 执行失败: {error}',
-    gateway_endpoint_migration_failed: '网关地址同步失败：{failures}'
+    gateway_endpoint_migration_failed: '网关地址同步失败：{failures}',
+    request_body_too_large: 'Agent {agent_id} 请求 {method} {path} 超过网关请求体上限（{limit_mb} MiB），已拒绝且未转发'
   },
   eventType: {
     no_provider_available: '无可用服务商',
@@ -168,7 +169,8 @@ export default {
     passthrough_failed: '透传失败',
     config_patch_failed: '配置写入失败',
     official_credential_write_failed: '官方凭证写入失败',
-    gateway_endpoint_migration_failed: '网关地址同步失败'
+    gateway_endpoint_migration_failed: '网关地址同步失败',
+    request_body_too_large: '请求体超限'
   },
   clean: {
     allLogs: '清理全部日志',

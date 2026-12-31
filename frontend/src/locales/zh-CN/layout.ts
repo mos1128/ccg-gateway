@@ -31,6 +31,7 @@ export default {
     hostSuggestionLocal: '仅本机',
     hostSuggestionLan: '局域网',
     portLabel: '监听端口',
+    maxRequestBodyLabel: '最大请求体',
     exposeWarning: '当前地址允许其他设备访问，请仅在可信网络中使用。',
     dataDirLabel: '数据目录',
     dataDirPlaceholder: '输入数据目录',
@@ -69,6 +70,7 @@ export default {
       appWillClose: '应用将关闭，请手动重新启动',
       hostRequired: '监听地址不能为空',
       portInvalid: '监听端口必须是 1 到 65535 之间的整数',
+      maxRequestBodyInvalid: '最大请求体必须是 1 到 512 MiB 之间的整数',
       dataDirRequired: '数据目录不能为空',
       dataDirChanging: '修改数据目录时请先单独保存并关闭应用，再调整监听地址和端口',
       logLevelRequired: '日志级别不能为空',
@@ -77,6 +79,7 @@ export default {
       bindCheckTitle: '监听地址检查失败',
       continueSave: '继续保存',
       saved: '配置已保存，应用将关闭，请手动重新启动',
+      savedHot: '设置已保存，已立即生效',
       saveFailed: '网关设置保存失败'
     }
   }

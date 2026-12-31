@@ -12,6 +12,26 @@ pub const DEFAULT_LOG_LEVEL: &str = "info,ccg_gateway=debug,ccg_gateway_lib=debu
 #[cfg(not(debug_assertions))]
 pub const DEFAULT_LOG_LEVEL: &str = "info";
 
+pub const DEFAULT_MAX_REQUEST_BODY_MB: i64 = 64;
+pub const MIN_MAX_REQUEST_BODY_MB: i64 = 1;
+pub const MAX_MAX_REQUEST_BODY_MB: i64 = 512;
+
+pub fn validate_max_request_body_mb(mb: i64) -> Result<i64, String> {
+    if (MIN_MAX_REQUEST_BODY_MB..=MAX_MAX_REQUEST_BODY_MB).contains(&mb) {
+        Ok(mb)
+    } else {
+        Err(crate::tr!(
+            "err.settings.max_request_body_mb_invalid",
+            MIN_MAX_REQUEST_BODY_MB,
+            MAX_MAX_REQUEST_BODY_MB
+        ))
+    }
+}
+
+pub fn clamp_max_request_body_mb(mb: i64) -> i64 {
+    mb.clamp(MIN_MAX_REQUEST_BODY_MB, MAX_MAX_REQUEST_BODY_MB)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub server: ServerConfig,
@@ -479,5 +499,20 @@ mod tests {
             shrink_home_path_with_home("c:\\USERS\\MOS", home),
             "~"
         );
+    }
+
+    #[test]
+    fn max_request_body_mb_validation_and_clamping() {
+        assert!(validate_max_request_body_mb(0).is_err());
+        assert!(validate_max_request_body_mb(-1).is_err());
+        assert_eq!(validate_max_request_body_mb(1), Ok(1));
+        assert_eq!(validate_max_request_body_mb(64), Ok(64));
+        assert_eq!(validate_max_request_body_mb(512), Ok(512));
+        assert!(validate_max_request_body_mb(513).is_err());
+
+        assert_eq!(clamp_max_request_body_mb(-10), 1);
+        assert_eq!(clamp_max_request_body_mb(0), 1);
+        assert_eq!(clamp_max_request_body_mb(64), 64);
+        assert_eq!(clamp_max_request_body_mb(999), 512);
     }
 }

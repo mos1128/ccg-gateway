@@ -125,6 +125,10 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
             Lang::Zh => "监听端口必须是 1 到 65535 之间的整数",
             Lang::En => "Listen port must be an integer between 1 and 65535",
         },
+        "err.settings.max_request_body_mb_invalid" => match lang {
+            Lang::Zh => "最大请求体必须是 {} 到 {} MiB 之间的整数",
+            Lang::En => "Max request body size must be an integer between {} and {} MiB",
+        },
         "err.settings.bind_failed" => match lang {
             Lang::Zh => "无法监听 {}：{}",
             Lang::En => "Failed to listen on {}: {}",

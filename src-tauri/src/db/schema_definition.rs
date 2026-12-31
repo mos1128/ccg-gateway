@@ -97,7 +97,7 @@ impl DatabaseSchema {
     /// 获取当前主数据库 Schema
     pub fn current() -> Self {
         Self {
-            version: 48,
+            version: 49,
             tables: Self::define_main_tables(),
             indexes: Vec::new(),
         }
@@ -925,6 +925,12 @@ impl DatabaseSchema {
                         data_type: "TEXT".to_string(),
                         nullable: false,
                         default_value: Some("''".to_string()),
+                    },
+                    ColumnDefinition {
+                        name: "max_request_body_mb".to_string(),
+                        data_type: "INTEGER".to_string(),
+                        nullable: false,
+                        default_value: Some("64".to_string()),
                     },
                 ],
                 primary_key: vec!["id".to_string()],

@@ -35,6 +35,7 @@ export const logsApi = {
         minimize_to_tray_on_close: !!data.minimize_to_tray_on_close,
         gateway_host: data.gateway_host,
         gateway_port: data.gateway_port,
+        max_request_body_mb: data.max_request_body_mb,
       } as GatewaySettings
     }
   },

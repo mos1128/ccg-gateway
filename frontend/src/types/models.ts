@@ -457,6 +457,7 @@ export interface GatewaySettings {
   minimize_to_tray_on_close: boolean
   gateway_host: string
   gateway_port: number
+  max_request_body_mb: number
   update_auto_check: boolean
   update_accel_enabled: boolean
   update_accel_prefix: string
@@ -470,6 +471,7 @@ export interface GatewaySettingsRaw {
   minimize_to_tray_on_close: number
   gateway_host: string
   gateway_port: number
+  max_request_body_mb: number
   update_auto_check: number
   update_accel_enabled: number
   update_accel_prefix: string
@@ -516,6 +518,7 @@ export interface GatewaySettingsUpdate {
   minimize_to_tray_on_close?: boolean
   gateway_host?: string
   gateway_port?: number
+  max_request_body_mb?: number
   update_auto_check?: boolean
   update_accel_enabled?: boolean
   update_accel_prefix?: string

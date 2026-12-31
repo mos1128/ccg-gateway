@@ -149,7 +149,8 @@ export default {
     official_credential_write_failed: 'Failed to write official credentials for Agent {agent_id}: {error}',
     config_patch_failed: 'Failed to write config for Agent {agent_id}: {error}',
     scheduled_task_failed: 'Scheduled task {task} failed: {error}',
-    gateway_endpoint_migration_failed: 'Failed to migrate gateway endpoints: {failures}'
+    gateway_endpoint_migration_failed: 'Failed to migrate gateway endpoints: {failures}',
+    request_body_too_large: 'Request {method} {path} from Agent {agent_id} exceeded the gateway body limit ({limit_mb} MiB) and was rejected before forwarding'
   },
   eventType: {
     no_provider_available: 'No provider available',
@@ -168,7 +169,8 @@ export default {
     passthrough_failed: 'Passthrough failed',
     config_patch_failed: 'Config write failed',
     official_credential_write_failed: 'Official credential write failed',
-    gateway_endpoint_migration_failed: 'Gateway endpoint sync failed'
+    gateway_endpoint_migration_failed: 'Gateway endpoint sync failed',
+    request_body_too_large: 'Request body too large'
   },
   clean: {
     allLogs: 'Clear all logs',

@@ -5,7 +5,7 @@ use crate::services::provider_profile::list_provider_profile_names;
 #[tauri::command]
 pub async fn get_gateway_settings(db: State<'_, SqlitePool>) -> Result<GatewaySettings> {
     sqlx::query_as::<_, GatewaySettings>(
-        "SELECT debug_log, log_detail_mode, launch_on_startup, silent_startup, minimize_to_tray_on_close, gateway_host, gateway_port, window_width, window_height, update_auto_check, update_accel_enabled, update_accel_prefix FROM gateway_settings WHERE id = 1",
+        "SELECT debug_log, log_detail_mode, launch_on_startup, silent_startup, minimize_to_tray_on_close, gateway_host, gateway_port, window_width, window_height, update_auto_check, update_accel_enabled, update_accel_prefix, max_request_body_mb FROM gateway_settings WHERE id = 1",
     )
     .fetch_one(db.inner())
     .await
@@ -28,6 +28,7 @@ pub async fn update_gateway_settings(
     update_auto_check: Option<bool>,
     update_accel_enabled: Option<bool>,
     update_accel_prefix: Option<String>,
+    max_request_body_mb: Option<i64>,
 ) -> Result<()> {
     let now = now_timestamp();
     let current = get_gateway_settings(db.clone()).await?;
@@ -44,6 +45,9 @@ pub async fn update_gateway_settings(
     let normalized_update_accel_prefix = update_accel_prefix
         .as_deref()
         .map(crate::services::updater::normalize_accel_prefix)
+        .transpose()?;
+    let normalized_max_request_body_mb = max_request_body_mb
+        .map(crate::config::validate_max_request_body_mb)
         .transpose()?;
     let next_host = normalized_host
         .clone()
@@ -89,6 +93,9 @@ pub async fn update_gateway_settings(
     if normalized_update_accel_prefix.is_some() {
         updates.push("update_accel_prefix = ?");
     }
+    if normalized_max_request_body_mb.is_some() {
+        updates.push("max_request_body_mb = ?");
+    }
     updates.push("updated_at = ?");
 
     let sql = format!(
@@ -132,6 +139,9 @@ pub async fn update_gateway_settings(
     }
     if let Some(accel_prefix) = normalized_update_accel_prefix {
         query = query.bind(accel_prefix);
+    }
+    if let Some(max_mb) = normalized_max_request_body_mb {
+        query = query.bind(max_mb);
     }
 
     query

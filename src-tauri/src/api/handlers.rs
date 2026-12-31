@@ -331,12 +331,20 @@ pub async fn proxy_handler_catchall(
     crate::services::proxy::normalize_anthropic_auth_headers(&mut headers, protocol);
 
     // Read request body
-    let body_bytes = match axum::body::to_bytes(req.into_body(), 20 * 1024 * 1024).await {
-        Ok(bytes) => bytes.to_vec(),
-        Err(e) => {
-            tracing::error!(error = %e, "Failed to read request body");
-            return Err(StatusCode::BAD_REQUEST);
-        }
+    let body_bytes = match read_request_body(
+        &state.db,
+        &state.log_db,
+        &agent.id,
+        &method,
+        &full_path,
+        &headers,
+        req.into_body(),
+        false,
+    )
+    .await
+    {
+        Ok(bytes) => bytes,
+        Err(resp) => return Ok(resp),
     };
     let body_bytes = match decode_inbound_request_body(body_bytes, &mut headers) {
         Ok(bytes) => bytes,
@@ -908,12 +916,20 @@ async fn handle_passthrough_request(
     body: Body,
     full_path: &str,
 ) -> Result<Response<Body>, StatusCode> {
-    let body_bytes = match axum::body::to_bytes(body, 20 * 1024 * 1024).await {
-        Ok(bytes) => bytes.to_vec(),
-        Err(e) => {
-            tracing::error!(error = %e, "Failed to read passthrough request body");
-            return Err(StatusCode::BAD_REQUEST);
-        }
+    let body_bytes = match read_request_body(
+        &state.db,
+        &state.log_db,
+        agent_id,
+        method,
+        full_path,
+        client_headers,
+        body,
+        true,
+    )
+    .await
+    {
+        Ok(bytes) => bytes,
+        Err(resp) => return Ok(resp),
     };
 
     // 客户端带上来的网关令牌要先归一，否则 x-api-key 会盖掉下面写进去的真实凭证。
@@ -2238,6 +2254,118 @@ fn has_body_encoding(content_encoding: Option<&str>) -> bool {
 
 fn is_supported_body_encoding(encoding: &str) -> bool {
     matches!(encoding, "gzip" | "x-gzip" | "deflate" | "br" | "zstd" | "zst")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ReadRequestBodyError {
+    TooLarge,
+    ReadFailed(String),
+}
+
+fn is_length_limit_error(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(source) = current {
+        if source.is::<http_body_util::LengthLimitError>() {
+            return true;
+        }
+        current = source.source();
+    }
+    false
+}
+
+async fn collect_request_body(body: Body, limit_bytes: usize) -> Result<Vec<u8>, ReadRequestBodyError> {
+    match axum::body::to_bytes(body, limit_bytes).await {
+        Ok(bytes) => Ok(bytes.to_vec()),
+        Err(err) if is_length_limit_error(&err) => Err(ReadRequestBodyError::TooLarge),
+        Err(err) => Err(ReadRequestBodyError::ReadFailed(err.to_string())),
+    }
+}
+
+fn request_body_error_response(err: &ReadRequestBodyError, limit_mb: i64) -> Response<Body> {
+    match err {
+        ReadRequestBodyError::TooLarge => json_error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "request_body_too_large",
+            &crate::tr!("err.proxy.request_body_too_large", limit_mb),
+        ),
+        ReadRequestBodyError::ReadFailed(error) => json_error_response(
+            StatusCode::BAD_REQUEST,
+            "request_body_read_failed",
+            &crate::tr!("err.proxy.request_body_read_failed", error),
+        ),
+    }
+}
+
+async fn load_max_request_body_mb(db: &sqlx::SqlitePool) -> i64 {
+    let raw = sqlx::query_scalar::<_, i64>(
+        "SELECT max_request_body_mb FROM gateway_settings WHERE id = 1",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap_or(crate::config::DEFAULT_MAX_REQUEST_BODY_MB);
+    crate::config::clamp_max_request_body_mb(raw)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn read_request_body(
+    db: &sqlx::SqlitePool,
+    log_db: &sqlx::SqlitePool,
+    agent_id: &str,
+    method: &axum::http::Method,
+    full_path: &str,
+    headers: &axum::http::HeaderMap,
+    body: Body,
+    passthrough: bool,
+) -> Result<Vec<u8>, Response<Body>> {
+    let limit_mb = load_max_request_body_mb(db).await;
+    let limit_bytes = (limit_mb as usize).saturating_mul(1024 * 1024);
+    let content_length = headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+
+    match collect_request_body(body, limit_bytes).await {
+        Ok(bytes) => Ok(bytes),
+        Err(err @ ReadRequestBodyError::TooLarge) => {
+            tracing::warn!(
+                agent_id = agent_id,
+                method = %method,
+                path = full_path,
+                passthrough = passthrough,
+                limit_mb = limit_mb,
+                content_length = ?content_length,
+                "Request body exceeded gateway size limit"
+            );
+            let mut payload = serde_json::json!({
+                "agent_id": agent_id,
+                "method": method.as_str(),
+                "path": full_path,
+                "limit_mb": limit_mb,
+            });
+            if let Some(len) = content_length {
+                payload["content_length"] = serde_json::json!(len);
+            }
+            let _ = stats_service::record_system_log_event(
+                log_db,
+                "request_body_too_large",
+                "logs.sysLog.request_body_too_large",
+                payload,
+            )
+            .await;
+            Err(request_body_error_response(&err, limit_mb))
+        }
+        Err(ref err @ ReadRequestBodyError::ReadFailed(ref reason)) => {
+            tracing::error!(
+                agent_id = agent_id,
+                method = %method,
+                path = full_path,
+                passthrough = passthrough,
+                error = %reason,
+                "Failed to read request body"
+            );
+            Err(request_body_error_response(&err, limit_mb))
+        }
+    }
 }
 
 fn decode_inbound_request_body(
@@ -4253,5 +4381,187 @@ mod tests {
             classify_upstream_error(429, &empty, "当前账号余额不足".as_bytes()),
             UpstreamErrorAction::AccountUnusable
         );
+    }
+
+    #[tokio::test]
+    async fn collect_request_body_exact_limit_and_plus_one_byte() {
+        let limit = 1024;
+        let ok = collect_request_body(Body::from(vec![b'a'; limit]), limit)
+            .await
+            .expect("exact limit should succeed");
+        assert_eq!(ok.len(), limit);
+
+        let err = collect_request_body(Body::from(vec![b'a'; limit + 1]), limit)
+            .await
+            .expect_err("limit + 1 should fail");
+        assert_eq!(err, ReadRequestBodyError::TooLarge);
+
+        let resp = request_body_error_response(&err, 64);
+        assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(
+            resp.headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/json")
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["error"]["type"], "request_body_too_large");
+        assert!(json["error"]["message"].as_str().unwrap().contains("64"));
+    }
+
+    #[tokio::test]
+    async fn collect_request_body_chunked_stream_enforces_limit() {
+        let limit = 16;
+        let exact_stream = futures_util::stream::iter(vec![
+            Ok::<Bytes, std::io::Error>(Bytes::from_static(b"12345678")),
+            Ok::<Bytes, std::io::Error>(Bytes::from_static(b"abcdefgh")),
+        ]);
+        let ok = collect_request_body(Body::from_stream(exact_stream), limit)
+            .await
+            .expect("chunked exact limit should succeed");
+        assert_eq!(ok, b"12345678abcdefgh");
+
+        let over_stream = futures_util::stream::iter(vec![
+            Ok::<Bytes, std::io::Error>(Bytes::from_static(b"12345678")),
+            Ok::<Bytes, std::io::Error>(Bytes::from_static(b"abcdefghi")),
+        ]);
+        let err = collect_request_body(Body::from_stream(over_stream), limit)
+            .await
+            .expect_err("chunked limit + 1 should fail");
+        assert_eq!(err, ReadRequestBodyError::TooLarge);
+    }
+
+    #[tokio::test]
+    async fn collect_request_body_non_limit_stream_error_returns_json_400() {
+        let failing_stream = futures_util::stream::once(async {
+            Err::<Bytes, std::io::Error>(std::io::Error::new(
+                std::io::ErrorKind::ConnectionReset,
+                "connection reset",
+            ))
+        });
+        let err = collect_request_body(Body::from_stream(failing_stream), 1024)
+            .await
+            .expect_err("stream error should fail");
+        assert!(matches!(err, ReadRequestBodyError::ReadFailed(ref msg) if msg.contains("connection reset")));
+
+        let resp = request_body_error_response(&err, 64);
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            resp.headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/json")
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["error"]["type"], "request_body_read_failed");
+        assert!(json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("connection reset"));
+    }
+
+    #[tokio::test]
+    async fn read_request_body_uses_db_limit_and_logs_metadata_only() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("ccg-body-limit-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let main_path = temp_dir.join("ccg_gateway.db");
+        let log_path = temp_dir.join("ccg_logs.db");
+
+        let db = crate::db::init_db(&main_path).await.unwrap();
+        let log_db = crate::db::init_db(&log_path).await.unwrap();
+
+        let default_mb: i64 =
+            sqlx::query_scalar("SELECT max_request_body_mb FROM gateway_settings WHERE id = 1")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(default_mb, crate::config::DEFAULT_MAX_REQUEST_BODY_MB);
+
+        sqlx::query("UPDATE gateway_settings SET max_request_body_mb = 1 WHERE id = 1")
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let one_mib = 1024 * 1024;
+        let sentinel = b"SECRET_IMAGE_PAYLOAD";
+        let mut oversized = vec![b'x'; one_mib + 1];
+        oversized[..sentinel.len()].copy_from_slice(sentinel);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_LENGTH,
+            HeaderValue::from_str(&oversized.len().to_string()).unwrap(),
+        );
+
+        let method = axum::http::Method::POST;
+        let ok = read_request_body(
+            &db,
+            &log_db,
+            "codex",
+            &method,
+            "/responses",
+            &HeaderMap::new(),
+            Body::from(vec![b'x'; one_mib]),
+            false,
+        )
+        .await
+        .expect("exact 1 MiB should succeed");
+        assert_eq!(ok.len(), one_mib);
+
+        let resp = read_request_body(
+            &db,
+            &log_db,
+            "codex",
+            &method,
+            "/responses",
+            &headers,
+            Body::from(oversized.clone()),
+            false,
+        )
+        .await
+        .expect_err("1 MiB + 1 should be rejected");
+        assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        let row: (String, String, String) = sqlx::query_as(
+            "SELECT event_type, message_key, message_params FROM system_logs",
+        )
+        .fetch_one(&log_db)
+        .await
+        .unwrap();
+        assert_eq!(row.0, "request_body_too_large");
+        assert_eq!(row.1, "logs.sysLog.request_body_too_large");
+        let params: Value = serde_json::from_str(&row.2).unwrap();
+        assert_eq!(params["agent_id"], "codex");
+        assert_eq!(params["method"], "POST");
+        assert_eq!(params["path"], "/responses");
+        assert_eq!(params["limit_mb"], 1);
+        assert_eq!(params["content_length"], one_mib + 1);
+        assert!(!row.2.contains("SECRET_IMAGE_PAYLOAD"));
+
+        // 热生效：调高上限后立刻允许 1 MiB + 1 字节通过
+        sqlx::query("UPDATE gateway_settings SET max_request_body_mb = 2 WHERE id = 1")
+            .execute(&db)
+            .await
+            .unwrap();
+        let passed = read_request_body(
+            &db,
+            &log_db,
+            "codex",
+            &method,
+            "/responses",
+            &headers,
+            Body::from(oversized),
+            false,
+        )
+        .await
+        .expect("raising limit should apply immediately");
+        assert_eq!(passed.len(), one_mib + 1);
+
+        db.close().await;
+        log_db.close().await;
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

@@ -820,6 +820,7 @@ const EVENT_TYPE_KEYS = [
   'protocol_conflict', 'protocol_not_matched', 'passthrough_failed',
   'config_patch_failed', 'official_credential_write_failed',
   'gateway_endpoint_migration_failed',
+  'request_body_too_large',
 ]
 const eventTypeOptions = computed<AppSelectOption[]>(() => [
   { label: t('logs.filters.allEvents'), value: '' },

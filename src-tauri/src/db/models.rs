@@ -824,6 +824,7 @@ pub struct GatewaySettings {
     pub update_auto_check: i64,
     pub update_accel_enabled: i64,
     pub update_accel_prefix: String,
+    pub max_request_body_mb: i64,
 }
 
 // Timeout Settings (简化版 - 用于API响应)

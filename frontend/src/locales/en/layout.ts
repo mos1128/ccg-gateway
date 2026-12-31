@@ -31,6 +31,7 @@ export default {
     hostSuggestionLocal: 'Local only',
     hostSuggestionLan: 'LAN',
     portLabel: 'Listen Port',
+    maxRequestBodyLabel: 'Max Request Body',
     exposeWarning: 'The current address allows access from other devices. Use it only on trusted networks.',
     dataDirLabel: 'Data Directory',
     dataDirPlaceholder: 'Enter data directory',
@@ -70,6 +71,7 @@ export default {
       appWillClose: 'The app will close. Please restart it manually.',
       hostRequired: 'Listen address is required',
       portInvalid: 'Listen port must be an integer between 1 and 65535',
+      maxRequestBodyInvalid: 'Max request body size must be an integer between 1 and 512 MiB',
       dataDirRequired: 'Data directory is required',
       dataDirChanging: 'Save the data directory separately and close the app before adjusting the listen address and port',
       logLevelRequired: 'Log level is required',
@@ -78,6 +80,7 @@ export default {
       bindCheckTitle: 'Listen Address Check Failed',
       continueSave: 'Save Anyway',
       saved: 'Settings saved. The app will close; please restart it manually.',
+      savedHot: 'Settings saved and applied immediately',
       saveFailed: 'Failed to save gateway settings'
     }
   }

@@ -135,6 +135,14 @@ pub fn text(lang: Lang, key: &str) -> Option<&'static str> {
         },
 
         // 客户端断开 / 网关重启
+        "err.proxy.request_body_too_large" => match lang {
+            Lang::Zh => "请求体超过 CCG Gateway 当前上限（{} MiB），请求未转发到上游。可在「全局设置 -> 网关设置」调高最大请求体上限，或减少本次对话携带的图片/附件后重试。",
+            Lang::En => "Request body exceeded the current CCG Gateway limit ({} MiB) and was not forwarded to upstream. Increase the max request body limit in Settings -> Gateway Settings, or reduce images/attachments in the conversation and try again.",
+        },
+        "err.proxy.request_body_read_failed" => match lang {
+            Lang::Zh => "读取请求体失败，请求未转发到上游: {}",
+            Lang::En => "Failed to read request body; request was not forwarded to upstream: {}",
+        },
         "err.proxy.client_closed" => match lang {
             Lang::Zh => "客户端在完成前断开了连接",
             Lang::En => "Client disconnected before completion",

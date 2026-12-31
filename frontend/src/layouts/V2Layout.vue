@@ -183,6 +183,25 @@
       </div>
 
       <div class="gateway-settings-section">
+        <div class="v2-field gateway-body-limit-field">
+          <label class="v2-label">{{ t('layout.gateway.maxRequestBodyLabel') }}</label>
+          <div class="gateway-unit-row">
+            <input
+              v-model.number="gatewayEndpointForm.max_request_body_mb"
+              type="number"
+              min="1"
+              max="512"
+              step="1"
+              class="v2-input mono"
+              :disabled="dataDirChanging"
+              placeholder="64"
+            >
+            <span class="gateway-unit-suffix mono">MiB</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="gateway-settings-section">
         <div class="v2-field">
           <label class="v2-label">{{ t('layout.gateway.dataDirLabel') }}</label>
           <el-tooltip
@@ -395,10 +414,15 @@ function readGatewayDialogSeen() {
   }
 }
 
+const DEFAULT_MAX_REQUEST_BODY_MB = 64
+const MIN_MAX_REQUEST_BODY_MB = 1
+const MAX_MAX_REQUEST_BODY_MB = 512
+
 const gatewayDialogSeen = ref(readGatewayDialogSeen())
 const gatewayEndpointForm = ref({
   gateway_host: '127.0.0.1',
   gateway_port: 7788,
+  max_request_body_mb: DEFAULT_MAX_REQUEST_BODY_MB,
   data_dir: '',
   log_file: false,
   log_level: 'info',
@@ -490,15 +514,23 @@ const bootstrapDirty = computed(() => {
     || (!logLevelEnvOverride.value && gatewayEndpointForm.value.log_level.trim() !== status.log_level)
   )
 })
-const gatewayEndpointDirty = computed(() => (
+const gatewayBodyLimitDirty = computed(() => {
+  if (dataDirChanging.value) return false
+  const saved = settingsStore.settings?.gateway.max_request_body_mb ?? DEFAULT_MAX_REQUEST_BODY_MB
+  return Number(gatewayEndpointForm.value.max_request_body_mb) !== saved
+})
+const gatewayRestartRequired = computed(() => (
   gatewayListenerDirty.value || bootstrapDirty.value
+))
+const gatewayEndpointDirty = computed(() => (
+  gatewayRestartRequired.value || gatewayBodyLimitDirty.value
 ))
 const canSaveGatewayEndpoint = computed(() => gatewayEndpointDirty.value || gatewayStatus.value?.status === 'error')
 const gatewayEndpointActionText = computed(() => {
   if (!gatewayEndpointDirty.value) {
     return gatewayStatus.value?.status === 'error' ? t('layout.gateway.actionClose') : t('layout.gateway.actionNoChange')
   }
-  return t('layout.gateway.actionSaveClose')
+  return gatewayRestartRequired.value ? t('layout.gateway.actionSaveClose') : t('common.save')
 })
 const exposesGateway = computed(() => {
   const host = (hostEnvOverride.value
@@ -521,11 +553,15 @@ function markGatewayDialogSeen() {
 
 async function openGatewayDialog() {
   try {
-    const status = gatewayStatus.value ?? await settingsStore.fetchGatewayStatus()
+    const [status] = await Promise.all([
+      gatewayStatus.value ? Promise.resolve(gatewayStatus.value) : settingsStore.fetchGatewayStatus(),
+      settingsStore.settings ? Promise.resolve() : settingsStore.fetchSettings(),
+    ])
     if (!status) return
     gatewayEndpointForm.value = {
       gateway_host: status.host,
       gateway_port: status.port,
+      max_request_body_mb: settingsStore.settings?.gateway.max_request_body_mb ?? DEFAULT_MAX_REQUEST_BODY_MB,
       data_dir: status.data_dir,
       log_file: status.log_file,
       log_level: status.log_level,
@@ -574,6 +610,7 @@ async function saveGatewayEndpoint() {
 
   const host = gatewayEndpointForm.value.gateway_host.trim()
   const port = Number(gatewayEndpointForm.value.gateway_port)
+  const maxBodyMb = Number(gatewayEndpointForm.value.max_request_body_mb)
   const dataDir = gatewayEndpointForm.value.data_dir.trim()
   const logLevel = gatewayEndpointForm.value.log_level.trim()
 
@@ -586,6 +623,12 @@ async function saveGatewayEndpoint() {
       notify(t('layout.gateway.notify.portInvalid'), 'error')
       return
     }
+  }
+  if (gatewayBodyLimitDirty.value && (
+    !Number.isInteger(maxBodyMb) || maxBodyMb < MIN_MAX_REQUEST_BODY_MB || maxBodyMb > MAX_MAX_REQUEST_BODY_MB
+  )) {
+    notify(t('layout.gateway.notify.maxRequestBodyInvalid'), 'error')
+    return
   }
   if (bootstrapDirty.value && !dataDirEnvOverride.value && !dataDir) {
     notify(t('layout.gateway.notify.dataDirRequired'), 'error')
@@ -628,14 +671,25 @@ async function saveGatewayEndpoint() {
       if (!logLevelEnvOverride.value) bootstrapUpdate.log_level = logLevel
       await settingsStore.updateBootstrap(bootstrapUpdate)
     }
-    if (gatewayListenerDirty.value) {
-      const listenerUpdate: { gateway_host?: string; gateway_port?: number } = {}
-      if (!hostEnvOverride.value) listenerUpdate.gateway_host = host
-      if (!portEnvOverride.value) listenerUpdate.gateway_port = port
-      await settingsStore.updateGateway(listenerUpdate)
+    if (gatewayListenerDirty.value || gatewayBodyLimitDirty.value) {
+      const gatewayUpdate: { gateway_host?: string; gateway_port?: number; max_request_body_mb?: number } = {}
+      if (gatewayListenerDirty.value) {
+        if (!hostEnvOverride.value) gatewayUpdate.gateway_host = host
+        if (!portEnvOverride.value) gatewayUpdate.gateway_port = port
+      }
+      if (gatewayBodyLimitDirty.value) {
+        gatewayUpdate.max_request_body_mb = maxBodyMb
+      }
+      await settingsStore.updateGateway(gatewayUpdate)
     }
-    await settingsApi.closeApp()
-    notify(t('layout.gateway.notify.saved'))
+    if (gatewayRestartRequired.value) {
+      await settingsApi.closeApp()
+      notify(t('layout.gateway.notify.saved'))
+    } else {
+      gatewayEndpointSaving.value = false
+      gatewayDialogVisible.value = false
+      notify(t('layout.gateway.notify.savedHot'))
+    }
   } catch (error) {
     gatewayEndpointSaving.value = false
     notify(getErrorMessage(error, t('layout.gateway.notify.saveFailed')), 'error')
@@ -1111,8 +1165,25 @@ html.dark {
   padding-top: 20px;
   border-top: 1px solid var(--v2-surface-3);
 }
-.gateway-endpoint-grid .v2-field {
+.gateway-endpoint-grid .v2-field,
+.gateway-body-limit-field {
   margin-bottom: 0;
+}
+.gateway-unit-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.gateway-unit-row .v2-input {
+  flex: 1;
+  padding-right: 48px;
+}
+.gateway-unit-suffix {
+  position: absolute;
+  right: 14px;
+  font-size: var(--v2-fs-xs);
+  color: var(--v2-text-3);
+  pointer-events: none;
 }
 .gateway-path-row {
   position: relative;
